@@ -1,0 +1,47 @@
+# Example requests. Open in VS Code (REST Client) or Rider/Visual Studio and click "Send Request".
+@host = http://localhost:5080
+
+### Create an application
+POST {{host}}/api/applications
+Content-Type: application/json
+
+{
+  "company": "Shopify",
+  "position": "Junior Backend Developer",
+  "location": "Toronto, ON",
+  "jobDescription": "We use C#, .NET, SQL Server and Docker to build REST APIs.",
+  "status": "Applied"
+}
+
+### List applications in the Applied stage
+GET {{host}}/api/applications?status=Applied
+
+### Move application 1 to Interviewing
+PATCH {{host}}/api/applications/1/status
+Content-Type: application/json
+
+{ "status": "Interviewing", "note": "Phone screen booked for Monday" }
+
+### Add a follow-up
+POST {{host}}/api/applications/1/followups
+Content-Type: application/json
+
+{ "title": "Send thank-you email", "dueAt": "2026-11-20T15:00:00Z" }
+
+### What's due this week
+GET {{host}}/api/followups/upcoming?days=7
+
+### Save a resume
+POST {{host}}/api/resumes
+Content-Type: application/json
+
+{ "name": "Main resume", "content": "Software Engineering Technician. C#, ASP.NET Core, PostgreSQL, React, REST APIs, Git." }
+
+### Match resume 1 against application 1
+POST {{host}}/api/applications/1/match
+Content-Type: application/json
+
+{ "resumeId": 1 }
+
+### Pipeline stats
+GET {{host}}/api/stats
