@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JobPilot</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">JobPilot <span>job search tracker</span></div>
+    <input id="search" type="search" placeholder="Search company or role">
+    <div class="actions">
+      <button id="btn-resumes" class="ghost">Resumes</button>
+      <a class="ghost button" href="/swagger">API</a>
+      <button id="btn-new" class="primary">+ New application</button>
+    </div>
+  </header>
+
+  <section id="stats" class="stats" aria-live="polite"></section>
+  <section id="due" class="due" hidden></section>
+  <main id="board" class="board" aria-label="Applications by stage"></main>
+
+  <!-- Side panel for one application -->
+  <aside id="drawer" class="drawer" hidden>
+    <div class="drawer-head">
+      <h2 id="d-title"></h2>
+      <button id="d-close" class="ghost" aria-label="Close">✕</button>
+    </div>
+    <div id="d-body"></div>
+  </aside>
+
+  <dialog id="dlg-app">
+    <form id="form-app" method="dialog">
+      <h2 id="form-app-title">New application</h2>
+      <label>Company <input name="company" required maxlength="200"></label>
+      <label>Position <input name="position" required maxlength="200"></label>
+      <label>Location <input name="location"></label>
+      <label>Job posting URL <input name="jobUrl" type="url"></label>
+      <label>Job description <textarea name="jobDescription" rows="6" placeholder="Paste the posting here to use matching and cover letters"></textarea></label>
+      <div class="row">
+        <label>Salary min <input name="salaryMin" type="number" min="0"></label>
+        <label>Salary max <input name="salaryMax" type="number" min="0"></label>
+      </div>
+      <label>Notes <textarea name="notes" rows="2"></textarea></label>
+      <p class="error" id="form-app-error"></p>
+      <div class="dlg-actions">
+        <button type="button" class="ghost" data-close>Cancel</button>
+        <button type="submit" class="primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-resumes">
+    <div class="dlg-inner">
+      <h2>Resumes</h2>
+      <ul id="resume-list" class="list"></ul>
+      <form id="form-resume">
+        <label>Name <input name="name" required maxlength="200" placeholder="e.g. Backend resume v2"></label>
+        <label>Resume text <textarea name="content" rows="8" required placeholder="Paste your resume as plain text"></textarea></label>
+        <div class="dlg-actions">
+          <button type="button" class="ghost" data-close>Close</button>
+          <button type="submit" class="primary">Save resume</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

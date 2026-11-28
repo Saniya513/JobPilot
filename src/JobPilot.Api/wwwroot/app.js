@@ -1,0 +1,342 @@
+// JobPilot board: a small vanilla-JS frontend for the JobPilot REST API.
+// Every change goes through the same /api endpoints that Swagger documents.
+
+const STAGES = ["Saved", "Applied", "Screening", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
+const $ = (sel, root = document) => root.querySelector(sel);
+
+const state = { apps: [], resumes: [], search: "", openId: null, editingId: null };
+
+// ---------- API helper ----------
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: options.body ? { "Content-Type": "application/json" } : undefined,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const msg = data?.detail || (data?.errors && Object.values(data.errors).flat().join(" ")) || data?.title || `Request failed (${res.status})`;
+    throw new Error(msg);
+  }
+  return data;
+}
+
+// Escape user text before putting it into HTML.
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
+const scoreClass = (s) => (s >= 70 ? "good" : s >= 40 ? "warn" : "bad");
+
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), 2600);
+}
+
+// ---------- Loading ----------
+async function refresh() {
+  const q = state.search ? `?search=${encodeURIComponent(state.search)}` : "";
+  const [apps, stats, due] = await Promise.all([api(`/api/applications${q}`), api("/api/stats"), api("/api/followups/upcoming?days=7")]);
+  state.apps = apps;
+  renderStats(stats);
+  renderDue(due);
+  renderBoard();
+}
+
+async function loadResumes() {
+  state.resumes = await api("/api/resumes");
+}
+
+// ---------- Rendering ----------
+function renderStats(s) {
+  const active = s.byStatus.Applied + s.byStatus.Screening + s.byStatus.Interviewing + s.byStatus.Offer;
+  $("#stats").innerHTML = [
+    ["Total", s.total],
+    ["In progress", active],
+    ["Interviews", s.byStatus.Interviewing],
+    ["Offers", s.byStatus.Offer + s.byStatus.Accepted],
+    ["Response rate", `${Math.round(s.responseRate * 100)}%`],
+    ["Follow-ups overdue", s.overdueFollowUps],
+  ].map(([label, value]) => `<div class="stat"><b>${esc(value)}</b><small>${esc(label)}</small></div>`).join("");
+}
+
+function renderDue(items) {
+  const el = $("#due");
+  el.hidden = items.length === 0;
+  el.innerHTML = `<strong>Follow-ups this week</strong><ul>${items.map((f) =>
+    `<li><span class="${f.isOverdue ? "overdue" : ""}">${fmtDate(f.dueAt)}${f.isOverdue ? " (overdue)" : ""}</span> · ${esc(f.title)} · <a href="#" data-open="${f.applicationId}">${esc(f.company)}</a></li>`).join("")}</ul>`;
+}
+
+function renderBoard() {
+  const board = $("#board");
+  board.innerHTML = STAGES.map((stage) => {
+    const cards = state.apps.filter((a) => a.status === stage);
+    return `<section class="column" data-stage="${stage}">
+      <h3>${stage}<span>${cards.length}</span></h3>
+      ${cards.map(cardHtml).join("") || `<div class="empty">Drop here</div>`}
+    </section>`;
+  }).join("");
+}
+
+function cardHtml(a) {
+  const chips = [];
+  if (a.bestMatchScore != null) chips.push(`<span class="chip ${scoreClass(a.bestMatchScore)}">Match ${a.bestMatchScore}%</span>`);
+  if (a.nextFollowUpAt) chips.push(`<span class="chip ${new Date(a.nextFollowUpAt) < new Date() ? "warn" : ""}">Follow up ${fmtDate(a.nextFollowUpAt)}</span>`);
+  if (a.location) chips.push(`<span class="chip">${esc(a.location)}</span>`);
+  return `<article class="card" draggable="true" data-id="${a.id}" tabindex="0">
+    <div class="co">${esc(a.company)}</div>
+    <div class="pos">${esc(a.position)}</div>
+    ${chips.length ? `<div class="meta">${chips.join("")}</div>` : ""}
+  </article>`;
+}
+
+// ---------- Drag and drop between stages ----------
+function setupDragAndDrop() {
+  const board = $("#board");
+  board.addEventListener("dragstart", (e) => {
+    const card = e.target.closest(".card");
+    if (card) e.dataTransfer.setData("text/plain", card.dataset.id);
+  });
+  board.addEventListener("dragover", (e) => {
+    const col = e.target.closest(".column");
+    if (!col) return;
+    e.preventDefault();
+    board.querySelectorAll(".drop").forEach((c) => c !== col && c.classList.remove("drop"));
+    col.classList.add("drop");
+  });
+  board.addEventListener("dragleave", (e) => {
+    const col = e.target.closest(".column");
+    if (col && !col.contains(e.relatedTarget)) col.classList.remove("drop");
+  });
+  board.addEventListener("drop", async (e) => {
+    const col = e.target.closest(".column");
+    if (!col) return;
+    e.preventDefault();
+    col.classList.remove("drop");
+    const id = Number(e.dataTransfer.getData("text/plain"));
+    const app = state.apps.find((a) => a.id === id);
+    if (!app || app.status === col.dataset.stage) return;
+    await moveTo(id, col.dataset.stage);
+  });
+  board.addEventListener("click", (e) => {
+    const card = e.target.closest(".card");
+    if (card) openDrawer(Number(card.dataset.id));
+  });
+  board.addEventListener("keydown", (e) => {
+    const card = e.target.closest(".card");
+    if (card && e.key === "Enter") openDrawer(Number(card.dataset.id));
+  });
+}
+
+async function moveTo(id, stage, note) {
+  try {
+    await api(`/api/applications/${id}/status`, { method: "PATCH", body: { status: stage, note: note || null } });
+    toast(`Moved to ${stage}`);
+    await refresh();
+    if (state.openId === id) await openDrawer(id);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+// ---------- Application detail panel ----------
+async function openDrawer(id) {
+  state.openId = id;
+  const [a, matches] = await Promise.all([api(`/api/applications/${id}`), api(`/api/applications/${id}/matches`)]);
+  if (!state.resumes.length) await loadResumes();
+  $("#d-title").textContent = `${a.company} · ${a.position}`;
+  const resumeOptions = state.resumes.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("");
+  const noResumes = !state.resumes.length;
+  const noDescription = !a.jobDescription;
+
+  $("#d-body").innerHTML = `
+    <p class="sub">${esc(a.location || "")}${a.appliedOn ? ` · Applied ${fmtDate(a.appliedOn)}` : ""}
+      ${a.jobUrl ? ` · <a href="${esc(a.jobUrl)}" target="_blank" rel="noopener">Posting</a>` : ""}</p>
+    <div class="row">
+      <label>Stage <select id="d-stage">${STAGES.map((s) => `<option ${s === a.status ? "selected" : ""}>${s}</option>`).join("")}</select></label>
+      <button id="d-edit">Edit details</button>
+      <button id="d-delete" class="danger">Delete</button>
+    </div>
+    ${a.notes ? `<p>${esc(a.notes)}</p>` : ""}
+
+    <h4>Follow-ups</h4>
+    <ul class="list">${a.followUps.map((f) => `<li>
+        <span class="${f.isCompleted ? "done" : f.isOverdue ? "overdue" : ""}">${fmtDate(f.dueAt)} · ${esc(f.title)}</span>
+        ${f.isCompleted ? "" : `<button class="ghost" data-complete="${f.id}">Done</button>`}
+      </li>`).join("") || `<li class="empty">No follow-ups yet</li>`}</ul>
+    <form id="d-followup" class="row">
+      <label>Reminder <input name="title" required maxlength="200" placeholder="Email the recruiter"></label>
+      <label>Due <input name="dueAt" type="date" required value="${new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)}"></label>
+      <button type="submit">Add</button>
+    </form>
+
+    <h4>Resume match</h4>
+    ${noDescription ? `<p class="sub">Add the job description (Edit details) to use matching and cover letters.</p>` : ""}
+    ${noResumes ? `<p class="sub">Save a resume first (Resumes, top right).</p>` : ""}
+    <div class="row">
+      <label>Resume <select id="d-resume" ${noResumes ? "disabled" : ""}>${resumeOptions}</select></label>
+      <button id="d-match" ${noResumes || noDescription ? "disabled" : ""}>Score match</button>
+    </div>
+    <div id="d-match-result">${matches[0] ? matchHtml(matches[0]) : ""}</div>
+    ${matches.length > 1 ? `<p class="sub">Earlier scores: ${matches.slice(1).map((m) => `${m.score}% (${fmtDate(m.createdAt)})`).join(", ")}</p>` : ""}
+
+    <h4>Cover letter</h4>
+    <div class="row">
+      <label>Tone <select id="d-tone"><option>professional</option><option>friendly</option><option>concise</option></select></label>
+      <label>Your name <input id="d-name" maxlength="200" placeholder="Optional"></label>
+      <button id="d-letter" ${noResumes || noDescription ? "disabled" : ""}>Draft letter</button>
+    </div>
+    <div id="d-letter-result"></div>
+
+    <h4>Stage history</h4>
+    <ul class="list">${a.stageHistory.map((s) => `<li><span>${s.fromStatus ? `${s.fromStatus} → ` : ""}<b>${s.toStatus}</b>${s.note ? ` · ${esc(s.note)}` : ""}</span><small>${fmtDate(s.changedAt)}</small></li>`).join("")}</ul>
+  `;
+  $("#drawer").hidden = false;
+
+  $("#d-stage").onchange = (e) => moveTo(id, e.target.value);
+  $("#d-edit").onclick = () => openAppForm(a);
+  $("#d-delete").onclick = async () => {
+    if (!window.confirm(`Delete ${a.company} and everything attached to it?`)) return;
+    await api(`/api/applications/${id}`, { method: "DELETE" });
+    closeDrawer();
+    toast("Deleted");
+    refresh();
+  };
+  $("#d-followup").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api(`/api/applications/${id}/followups`, { method: "POST", body: { title: f.get("title"), dueAt: `${f.get("dueAt")}T09:00:00` } });
+      await Promise.all([refresh(), openDrawer(id)]);
+    } catch (err) { toast(err.message); }
+  };
+  $("#d-body").querySelectorAll("[data-complete]").forEach((b) => (b.onclick = async () => {
+    await api(`/api/followups/${b.dataset.complete}/complete`, { method: "POST" });
+    await Promise.all([refresh(), openDrawer(id)]);
+  }));
+  $("#d-match").onclick = (e) => busy(e.target, async () => {
+    const m = await api(`/api/applications/${id}/match`, { method: "POST", body: { resumeId: Number($("#d-resume").value) } });
+    $("#d-match-result").innerHTML = matchHtml(m);
+    refresh();
+  });
+  $("#d-letter").onclick = (e) => busy(e.target, async () => {
+    const body = { resumeId: Number($("#d-resume").value), tone: $("#d-tone").value, applicantName: $("#d-name").value || null };
+    const c = await api(`/api/applications/${id}/cover-letter`, { method: "POST", body });
+    $("#d-letter-result").innerHTML = `<div class="result"><pre class="letter">${esc(c.text)}</pre>
+      <p class="sub">Written by: ${esc(c.provider)} · <a href="#" id="d-copy">Copy</a></p></div>`;
+    $("#d-copy").onclick = (ev) => { ev.preventDefault(); navigator.clipboard?.writeText(c.text); toast("Copied"); };
+  });
+}
+
+function matchHtml(m) {
+  const list = (items) => items.map(esc).join(", ") || "none";
+  return `<div class="result">
+    <span class="score ${scoreClass(m.score)}">${m.score}%</span> <small class="sub">by ${esc(m.provider)} · ${fmtDate(m.createdAt)}</small>
+    <p>${esc(m.summary)}</p>
+    <p><b>Matched:</b> ${list(m.matchedSkills)}</p>
+    <p><b>Missing:</b> ${list(m.missingSkills)}</p>
+    ${m.suggestions.length ? `<b>Suggestions</b><ul>${m.suggestions.map((s) => `<li>${esc(s)}</li>`).join("")}</ul>` : ""}
+  </div>`;
+}
+
+async function busy(button, fn) {
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Working…";
+  try { await fn(); } catch (err) { toast(err.message); } finally { button.disabled = false; button.textContent = label; }
+}
+
+function closeDrawer() {
+  state.openId = null;
+  $("#drawer").hidden = true;
+}
+
+// ---------- New / edit application form ----------
+function openAppForm(app) {
+  const form = $("#form-app");
+  form.reset();
+  state.editingId = app?.id ?? null;
+  $("#form-app-title").textContent = app ? "Edit application" : "New application";
+  $("#form-app-error").textContent = "";
+  if (app) for (const el of form.elements) if (el.name && app[el.name] != null) el.value = app[el.name];
+  $("#dlg-app").showModal();
+}
+
+async function saveAppForm(e) {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const val = (k) => (f.get(k) || "").trim() || null;
+  const num = (k) => (f.get(k) ? Number(f.get(k)) : null);
+  const body = {
+    company: val("company"), position: val("position"), location: val("location"), jobUrl: val("jobUrl"),
+    jobDescription: val("jobDescription"), salaryMin: num("salaryMin"), salaryMax: num("salaryMax"), notes: val("notes"),
+  };
+  try {
+    if (state.editingId) {
+      const current = state.apps.find((a) => a.id === state.editingId);
+      await api(`/api/applications/${state.editingId}`, { method: "PUT", body: { ...body, appliedOn: current?.appliedOn ?? null } });
+    } else {
+      await api("/api/applications", { method: "POST", body });
+    }
+    $("#dlg-app").close();
+    toast("Saved");
+    await refresh();
+    if (state.editingId) openDrawer(state.editingId);
+  } catch (err) {
+    $("#form-app-error").textContent = err.message;
+  }
+}
+
+// ---------- Resumes ----------
+async function openResumes() {
+  await loadResumes();
+  renderResumes();
+  $("#dlg-resumes").showModal();
+}
+
+function renderResumes() {
+  $("#resume-list").innerHTML = state.resumes.map((r) =>
+    `<li><span>${esc(r.name)} <small class="sub">${fmtDate(r.createdAt)}</small></span><button class="ghost danger" data-del-resume="${r.id}">Delete</button></li>`
+  ).join("") || `<li class="empty">No resumes saved yet</li>`;
+  $("#resume-list").querySelectorAll("[data-del-resume]").forEach((b) => (b.onclick = async () => {
+    await api(`/api/resumes/${b.dataset.delResume}`, { method: "DELETE" });
+    await loadResumes();
+    renderResumes();
+  }));
+}
+
+// ---------- Wiring ----------
+function init() {
+  setupDragAndDrop();
+  $("#btn-new").onclick = () => openAppForm(null);
+  $("#btn-resumes").onclick = openResumes;
+  $("#d-close").onclick = closeDrawer;
+  $("#form-app").onsubmit = saveAppForm;
+  $("#form-resume").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      await api("/api/resumes", { method: "POST", body: { name: f.get("name"), content: f.get("content") } });
+      e.target.reset();
+      await loadResumes();
+      renderResumes();
+      toast("Resume saved");
+    } catch (err) { toast(err.message); }
+  };
+  document.querySelectorAll("dialog [data-close]").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) closeDrawer(); });
+  $("#due").addEventListener("click", (e) => {
+    const link = e.target.closest("[data-open]");
+    if (link) { e.preventDefault(); openDrawer(Number(link.dataset.open)); }
+  });
+  let timer;
+  $("#search").oninput = (e) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { state.search = e.target.value.trim(); refresh(); }, 250);
+  };
+  refresh().catch((err) => toast(err.message));
+}
+
+init();

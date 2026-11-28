@@ -139,4 +139,45 @@ public class ApiTests : IClassFixture<JobPilotFactory>
         Assert.Equal(HttpStatusCode.NoContent, (await _http.DeleteAsync($"/api/applications/{app.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await _http.GetAsync($"/api/applications/{app.Id}")).StatusCode);
     }
+
+    [Fact]
+    public async Task Cover_letter_uses_the_template_writer_offline_and_names_shared_skills()
+    {
+        var app = await CreateApplication("Wealthsimple", "We need C#, ASP.NET Core and Docker experience.");
+        var resume = (await (await _http.PostAsJsonAsync("/api/resumes",
+            new CreateResumeRequest("Cover letter resume", "Built REST APIs in C# and ASP.NET Core."), Json))
+            .Content.ReadFromJsonAsync<ResumeDto>(Json))!;
+
+        var res = await _http.PostAsJsonAsync($"/api/applications/{app.Id}/cover-letter",
+            new CoverLetterRequest(resume.Id, "friendly", "Saniya"), Json);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        var letter = (await res.Content.ReadFromJsonAsync<CoverLetterDto>(Json))!;
+
+        Assert.Equal("template", letter.Provider);
+        Assert.Contains("Junior .NET Developer position at Wealthsimple", letter.Text);
+        Assert.Contains("C# and ASP.NET Core", letter.Text);
+        Assert.DoesNotContain("Docker", letter.Text);
+        Assert.EndsWith("Saniya", letter.Text);
+    }
+
+    [Fact]
+    public async Task Cover_letter_needs_a_job_description_and_a_valid_tone()
+    {
+        var app = await CreateApplication("NoDescCo");
+        var res = await _http.PostAsJsonAsync($"/api/applications/{app.Id}/cover-letter", new CoverLetterRequest(1, null, null), Json);
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+
+        var withDesc = await CreateApplication("ToneCo", "C# role");
+        res = await _http.PostAsJsonAsync($"/api/applications/{withDesc.Id}/cover-letter", new { resumeId = 1, tone = "angry" });
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Root_serves_the_board_ui()
+    {
+        var html = await _http.GetStringAsync("/");
+        Assert.Contains("<title>JobPilot</title>", html);
+        var js = await _http.GetAsync("/app.js");
+        Assert.Equal(HttpStatusCode.OK, js.StatusCode);
+    }
 }

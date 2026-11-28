@@ -23,3 +23,9 @@ public record MatchResultDto(int Id, int? ApplicationId, int? ResumeId, int Scor
     public static MatchResultDto From(MatchResult m) => new(m.Id, m.JobApplicationId, m.ResumeId, m.Score,
         m.MatchedSkills, m.MissingSkills, m.Suggestions, m.Summary, m.Provider, m.CreatedAt);
 }
+
+/// <summary>Draft a cover letter for this application from a saved resume.</summary>
+/// <param name="Tone">"professional" (default), "friendly" or "concise".</param>
+public record CoverLetterRequest([Required] int ResumeId, [RegularExpression("(?i)professional|friendly|concise")] string? Tone, [MaxLength(200)] string? ApplicantName);
+
+public record CoverLetterDto(int ApplicationId, int ResumeId, string Text, string Provider, DateTime CreatedAt);

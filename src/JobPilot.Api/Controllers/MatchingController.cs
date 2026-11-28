@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace JobPilot.Api.Controllers;
 
 [ApiController]
-public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, TimeProvider clock) : ControllerBase
+public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, ICoverLetterWriter writer, TimeProvider clock) : ControllerBase
 {
     // ---- Resumes ----
 
@@ -89,5 +89,23 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, Ti
     {
         var a = await matcher.AnalyzeAsync(req.ResumeText, req.JobDescription, ct);
         return new MatchResultDto(0, null, null, a.Score, a.MatchedSkills, a.MissingSkills, a.Suggestions, a.Summary, a.Provider, clock.GetUtcNow().UtcDateTime);
+    }
+
+    // ---- Cover letters ----
+
+    /// <summary>Draft a cover letter for this application, based on a saved resume. Nothing is saved.</summary>
+    [HttpPost("api/applications/{applicationId:int}/cover-letter")]
+    public async Task<ActionResult<CoverLetterDto>> CoverLetter(int applicationId, CoverLetterRequest req, CancellationToken ct)
+    {
+        var app = await db.Applications.FindAsync([applicationId], ct);
+        if (app is null) return NotFound();
+        if (string.IsNullOrWhiteSpace(app.JobDescription))
+            return ValidationProblem(detail: "Add the job description to this application before drafting a cover letter.");
+
+        var resume = await db.Resumes.FindAsync([req.ResumeId], ct);
+        if (resume is null) return ValidationProblem(detail: $"Resume {req.ResumeId} does not exist.");
+
+        var draft = await writer.DraftAsync(new CoverLetterInput(app.Company, app.Position, app.JobDescription, resume.Content, req.Tone, req.ApplicantName), ct);
+        return new CoverLetterDto(app.Id, resume.Id, draft.Text, draft.Provider, clock.GetUtcNow().UtcDateTime);
     }
 }

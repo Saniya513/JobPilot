@@ -36,6 +36,8 @@ public class JobPilotFactory : WebApplicationFactory<Program>
             // Never call a real AI API from tests.
             services.RemoveAll<IResumeMatcher>();
             services.AddScoped<IResumeMatcher, KeywordResumeMatcher>();
+            services.RemoveAll<ICoverLetterWriter>();
+            services.AddScoped<ICoverLetterWriter, TemplateCoverLetterWriter>();
         });
     }
 

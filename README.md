@@ -2,14 +2,18 @@
 
 **An AI job search assistant built with C# and ASP.NET Core.**
 
-Job hunting means keeping track of many applications, stages and follow-ups. JobPilot is a REST API that keeps all of that in one place, and uses AI to tell you how well your resume fits a job posting and what to change.
+Job hunting means keeping track of many applications, stages and follow-ups. JobPilot is a REST API with a Kanban-board web app on top. It keeps all of that in one place, and uses AI to tell you how well your resume fits a job posting, what to change, and to draft a cover letter.
+
+![JobPilot board](docs/board.png)
 
 - Track applications and move them through stages (Saved → Applied → Screening → Interviewing → Offer …), with a full history of every move
 - Set follow-up reminders and see what's overdue or due this week
 - Save your resumes and score them against a job description, with matched skills, missing skills and suggested edits
+- Draft a cover letter for any application from your saved resume, in a professional, friendly or concise tone
 - Pipeline stats: how many applications are in each stage and your response rate
+- A Kanban board in the browser: drag a card to a new column to move it to that stage
 
-**Stack:** C# 12 · .NET 8 · ASP.NET Core Web API · Entity Framework Core 8 · SQLite · Claude API (Anthropic C# SDK) · xUnit · Swagger · GitHub Actions
+**Stack:** C# 12 · .NET 8 · ASP.NET Core Web API · Entity Framework Core 8 · SQLite · Claude API (Anthropic C# SDK) · HTML/CSS/JavaScript · xUnit · Swagger · GitHub Actions
 
 ---
 
@@ -23,13 +27,15 @@ cd JobPilot
 dotnet run --project src/JobPilot.Api
 ```
 
-Open **http://localhost:5080/swagger**. Swagger lists every endpoint and lets you send requests from the browser. The database file `jobpilot.db` is created on first run.
+Open **http://localhost:5080** for the board. Click **+ New application** to add a job, **Resumes** to save a resume, and click any card to open its panel: change stage, add follow-ups, score your resume and draft a cover letter.
+
+Open **http://localhost:5080/swagger** to see the raw API. Swagger lists every endpoint and lets you send requests from the browser. The database file `jobpilot.db` is created on first run.
 
 `src/JobPilot.Api/JobPilot.Api.http` has ready-made example requests you can send from VS Code (REST Client extension), Rider or Visual Studio.
 
-### Turning on AI matching
+### Turning on AI (Claude)
 
-Without any setup, resume matching uses a built-in keyword matcher. To use Claude instead, give the app an Anthropic API key:
+Without any setup, resume matching uses a built-in keyword matcher and cover letters use a built-in template. To use Claude instead, give the app an Anthropic API key:
 
 ```bash
 cd src/JobPilot.Api
@@ -37,7 +43,7 @@ dotnet user-secrets init
 dotnet user-secrets set ANTHROPIC_API_KEY "sk-ant-..."
 ```
 
-(or set the `ANTHROPIC_API_KEY` environment variable). Every match result says which matcher produced it in its `provider` field: `claude` or `keyword`.
+(or set the `ANTHROPIC_API_KEY` environment variable). Every match result says which matcher produced it in its `provider` field: `claude` or `keyword`. Cover letters do the same: `claude` or `template`.
 
 ### Run the tests
 
@@ -75,16 +81,17 @@ dotnet test
 ```
 JobPilot.sln
 ├── src/JobPilot.Api/
-│   ├── Program.cs            Startup: registers services, database, Swagger; picks the matcher
+│   ├── Program.cs            Startup: registers services, database, Swagger; picks the AI services
 │   ├── Controllers/          The HTTP endpoints
 │   │   ├── ApplicationsController.cs   applications, stage changes, history, stats
 │   │   ├── FollowUpsController.cs      follow-up reminders
-│   │   └── MatchingController.cs       resumes and resume-to-job matching
+│   │   └── MatchingController.cs       resumes, resume-to-job matching, cover letters
 │   ├── Models/               Database entities (one class = one table)
 │   ├── Dtos/                 Shapes of request and response JSON
 │   ├── Data/JobPilotDbContext.cs       EF Core's view of the database
 │   ├── Migrations/           Generated code that creates/updates the tables
-│   └── Services/             Matching logic (Claude and keyword matchers, skill catalog)
+│   ├── Services/             AI logic: Claude and keyword matchers, skill catalog, cover letter writers
+│   └── wwwroot/              The board web app (index.html, styles.css, app.js), served at "/"
 └── tests/JobPilot.Tests/     xUnit tests: unit tests + full API tests
 ```
 
@@ -127,6 +134,22 @@ An application *has many* stage events, follow-ups and match results. Deleting a
 4. `SaveChangesAsync()` — EF Core works out the SQL (`INSERT` the event, `UPDATE` the application) and runs both in one transaction.
 5. The action returns the updated application as an `ApplicationDetail` DTO, which becomes JSON with status `200`.
 
+### How the board works
+
+The board is plain HTML, CSS and JavaScript in `src/JobPilot.Api/wwwroot/`, with no framework and no build step. ASP.NET Core serves those files (`UseDefaultFiles` + `UseStaticFiles` in `Program.cs`), so one `dotnet run` starts both the API and the app.
+
+`app.js` only talks to the API with `fetch`, the same endpoints Swagger shows:
+- On load it calls `GET /api/applications`, `GET /api/stats` and `GET /api/followups/upcoming` and draws one column per stage.
+- Dragging a card to another column uses the browser's built-in drag-and-drop events, then calls `PATCH /api/applications/{id}/status`. That's the same call that records the stage history.
+- Clicking a card opens a side panel built from `GET /api/applications/{id}`, with buttons for follow-ups, matching and cover letters.
+- Every piece of user text goes through an `esc()` function before it's put into the page, so a company name like `<script>` shows as text instead of running.
+
+### How cover letters work
+
+`POST /api/applications/{id}/cover-letter` with `{ "resumeId": 1, "tone": "friendly", "applicantName": "Saniya" }` returns a draft. Nothing is saved: it's a starting point you edit and copy.
+- **Claude writer (`ClaudeCoverLetterWriter`)**: the system prompt asks for 250–350 words, grounded only in what the resume shows, and forbids inventing experience, employers or numbers. Same fallback rule as matching: if the call fails, you get the template letter instead.
+- **Template writer (`TemplateCoverLetterWriter`)**: works offline. It reuses the keyword matcher to find the skills the posting and the resume share, and names up to four of them in a short letter.
+
 ### How AI matching works
 
 `POST /api/applications/{id}/match` with `{ "resumeId": 1 }` takes the saved resume's text and the application's job description and hands them to the registered `IResumeMatcher`. The result is saved, so you can compare scores over time or across resume versions. `POST /api/match` does the same for any pasted resume and posting without saving anything.
@@ -146,9 +169,9 @@ An application *has many* stage events, follow-ups and match results. Deleting a
 
 ### Tests
 
-`tests/JobPilot.Tests` has two kinds of tests (13 in total):
+`tests/JobPilot.Tests` has two kinds of tests (16 in total):
 - **Unit tests** for the keyword matcher and skill catalog: aliases, word boundaries, implied skills, scoring.
-- **Integration tests** that start the whole API in memory with `WebApplicationFactory`, backed by an in-memory SQLite database, and call it over HTTP exactly like a real client: creating applications, validation errors, stage history, follow-up due dates, matching, deleting.
+- **Integration tests** that start the whole API in memory with `WebApplicationFactory`, backed by an in-memory SQLite database, and call it over HTTP exactly like a real client: creating applications, validation errors, stage history, follow-up due dates, matching, cover letters, deleting, and that the board is served at `/`.
 
 GitHub Actions runs the build and all tests on every push and pull request (`.github/workflows/ci.yml`).
 
@@ -175,10 +198,11 @@ GitHub Actions runs the build and all tests on every push and pull request (`.gi
 | POST | `/api/applications/{id}/match` | Score a saved resume against this application |
 | GET | `/api/applications/{id}/matches` | Past match results for this application |
 | POST | `/api/match` | Score pasted resume text against a pasted job description |
+| POST | `/api/applications/{id}/cover-letter` | Draft a cover letter from a saved resume (`tone`: professional, friendly, concise) |
 
 ## Ideas for what's next
 
-- A React or Next.js frontend (a Kanban board of stages)
 - User accounts with ASP.NET Core Identity and JWT, so each person sees only their own data
 - Import jobs from a posting URL
-- AI-tailored cover letter drafts
+- Save cover letter drafts and edit them in the app
+- Deploy it (Azure App Service or a Docker container on Render/Fly.io)

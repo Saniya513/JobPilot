@@ -43,5 +43,11 @@ Content-Type: application/json
 
 { "resumeId": 1 }
 
+### Draft a cover letter for application 1 from resume 1
+POST {{host}}/api/applications/1/cover-letter
+Content-Type: application/json
+
+{ "resumeId": 1, "tone": "friendly", "applicantName": "Saniya" }
+
 ### Pipeline stats
 GET {{host}}/api/stats

@@ -18,7 +18,8 @@ builder.Services.AddSwaggerGen(o =>
 });
 
 builder.Services.AddDbContext<JobPilotDbContext>(o =>
-    o.UseSqlite(builder.Configuration.GetConnectionString("JobPilot") ?? "Data Source=jobpilot.db"));
+    o.UseSqlite(builder.Configuration.GetConnectionString("JobPilot") ?? "Data Source=jobpilot.db",
+        sqlite => sqlite.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)));
 builder.Services.AddSingleton(TimeProvider.System);
 
 // AI matching: use Claude when an API key is configured, otherwise the offline keyword matcher.
@@ -29,10 +30,12 @@ if (!string.IsNullOrWhiteSpace(apiKey))
 {
     builder.Services.AddSingleton(new AnthropicClient { ApiKey = apiKey });
     builder.Services.AddScoped<IResumeMatcher, ClaudeResumeMatcher>();
+    builder.Services.AddScoped<ICoverLetterWriter, ClaudeCoverLetterWriter>();
 }
 else
 {
     builder.Services.AddScoped<IResumeMatcher, KeywordResumeMatcher>();
+    builder.Services.AddScoped<ICoverLetterWriter, TemplateCoverLetterWriter>();
 }
 
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
@@ -49,8 +52,10 @@ using (var scope = app.Services.CreateScope())
 app.UseSwagger();
 app.UseSwaggerUI();
 app.UseCors();
+// The Kanban board in wwwroot/ is served at "/".
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.MapControllers();
-app.MapGet("/", () => Results.Redirect("/swagger")).ExcludeFromDescription();
 
 app.Run();
 
