@@ -4,15 +4,27 @@
 const STAGES = ["Saved", "Applied", "Screening", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
 const $ = (sel, root = document) => root.querySelector(sel);
 
-const state = { apps: [], resumes: [], search: "", openId: null, editingId: null };
+const state = { apps: [], resumes: [], search: "", openId: null, editingId: null, registering: false };
+
+// ---------- Sign-in token ----------
+// The token from /api/auth/login is kept in localStorage so a page refresh doesn't sign you out.
+const auth = {
+  get() { try { return JSON.parse(localStorage.getItem("jobpilot.auth")); } catch { return null; } },
+  set(value) { try { localStorage.setItem("jobpilot.auth", JSON.stringify(value)); } catch { /* private mode */ } },
+  clear() { try { localStorage.removeItem("jobpilot.auth"); } catch { /* ignore */ } },
+};
+let session = auth.get();
 
 // ---------- API helper ----------
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    ...options,
-    headers: options.body ? { "Content-Type": "application/json" } : undefined,
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  const headers = {};
+  if (options.body) headers["Content-Type"] = "application/json";
+  if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+  const res = await fetch(path, { ...options, headers, body: options.body ? JSON.stringify(options.body) : undefined });
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    signOut();
+    throw new Error("Please sign in again.");
+  }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
@@ -144,7 +156,9 @@ async function moveTo(id, stage, note) {
 // ---------- Application detail panel ----------
 async function openDrawer(id) {
   state.openId = id;
-  const [a, matches] = await Promise.all([api(`/api/applications/${id}`), api(`/api/applications/${id}/matches`)]);
+  const [a, matches, letters] = await Promise.all([
+    api(`/api/applications/${id}`), api(`/api/applications/${id}/matches`), api(`/api/applications/${id}/cover-letters`),
+  ]);
   if (!state.resumes.length) await loadResumes();
   $("#d-title").textContent = `${a.company} · ${a.position}`;
   const resumeOptions = state.resumes.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("");
@@ -188,7 +202,7 @@ async function openDrawer(id) {
       <label>Your name <input id="d-name" maxlength="200" placeholder="Optional"></label>
       <button id="d-letter" ${noResumes || noDescription ? "disabled" : ""}>Draft letter</button>
     </div>
-    <div id="d-letter-result"></div>
+    <div id="d-letters">${letters.map(letterHtml).join("")}</div>
 
     <h4>Stage history</h4>
     <ul class="list">${a.stageHistory.map((s) => `<li><span>${s.fromStatus ? `${s.fromStatus} → ` : ""}<b>${s.toStatus}</b>${s.note ? ` · ${esc(s.note)}` : ""}</span><small>${fmtDate(s.changedAt)}</small></li>`).join("")}</ul>
@@ -224,10 +238,42 @@ async function openDrawer(id) {
   $("#d-letter").onclick = (e) => busy(e.target, async () => {
     const body = { resumeId: Number($("#d-resume").value), tone: $("#d-tone").value, applicantName: $("#d-name").value || null };
     const c = await api(`/api/applications/${id}/cover-letter`, { method: "POST", body });
-    $("#d-letter-result").innerHTML = `<div class="result"><pre class="letter">${esc(c.text)}</pre>
-      <p class="sub">Written by: ${esc(c.provider)} · <a href="#" id="d-copy">Copy</a></p></div>`;
-    $("#d-copy").onclick = (ev) => { ev.preventDefault(); navigator.clipboard?.writeText(c.text); toast("Copied"); };
+    $("#d-letters").insertAdjacentHTML("afterbegin", letterHtml(c));
+    toast("Draft saved");
   });
+  // Save / copy / delete buttons on saved letters (one handler for all of them).
+  $("#d-letters").onclick = async (e) => {
+    const box = e.target.closest("[data-letter]");
+    const action = e.target.dataset.action;
+    if (!box || !action) return;
+    e.preventDefault();
+    const letterId = box.dataset.letter;
+    const text = $("textarea", box).value;
+    try {
+      if (action === "save") {
+        await api(`/api/cover-letters/${letterId}`, { method: "PUT", body: { text } });
+        toast("Letter saved");
+      } else if (action === "copy") {
+        await navigator.clipboard?.writeText(text);
+        toast("Copied");
+      } else if (action === "delete" && window.confirm("Delete this cover letter?")) {
+        await api(`/api/cover-letters/${letterId}`, { method: "DELETE" });
+        box.remove();
+      }
+    } catch (err) { toast(err.message); }
+  };
+}
+
+function letterHtml(c) {
+  return `<div class="result" data-letter="${c.id}">
+    <small class="sub">${esc(c.tone)} · by ${esc(c.provider)} · ${fmtDate(c.createdAt)}${c.updatedAt !== c.createdAt ? " · edited" : ""}</small>
+    <textarea class="letter-edit" aria-label="Cover letter text">${esc(c.text)}</textarea>
+    <div class="dlg-actions">
+      <button class="ghost danger" data-action="delete">Delete</button>
+      <button class="ghost" data-action="copy">Copy</button>
+      <button data-action="save">Save edits</button>
+    </div>
+  </div>`;
 }
 
 function matchHtml(m) {
@@ -260,6 +306,8 @@ function openAppForm(app) {
   state.editingId = app?.id ?? null;
   $("#form-app-title").textContent = app ? "Edit application" : "New application";
   $("#form-app-error").textContent = "";
+  $("#import-row").hidden = !!app;
+  $("#import-url").value = "";
   if (app) for (const el of form.elements) if (el.name && app[el.name] != null) el.value = app[el.name];
   $("#dlg-app").showModal();
 }
@@ -307,8 +355,86 @@ function renderResumes() {
   }));
 }
 
+// ---------- Sign in / sign out ----------
+function showAuth() {
+  $("#app").hidden = true;
+  $("#drawer").hidden = true;
+  $("#auth").hidden = false;
+  setAuthMode(false);
+}
+
+function setAuthMode(registering) {
+  state.registering = registering;
+  $("#auth-name-row").hidden = !registering;
+  $("#auth-name-row input").required = registering;
+  $("#auth-submit").textContent = registering ? "Create account" : "Sign in";
+  $("#auth-sub").textContent = registering ? "Create an account to start tracking applications." : "Sign in to your job search.";
+  $("#auth-toggle").textContent = registering ? "Already have an account? Sign in" : "New here? Create an account";
+  $("[name=password]", $("#form-auth")).autocomplete = registering ? "new-password" : "current-password";
+  $("#auth-error").textContent = "";
+}
+
+async function submitAuth(e) {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const body = { email: f.get("email"), password: f.get("password") };
+  if (state.registering) body.displayName = f.get("displayName");
+  try {
+    const res = await api(state.registering ? "/api/auth/register" : "/api/auth/login", { method: "POST", body });
+    session = { token: res.token, user: res.user };
+    auth.set(session);
+    e.target.reset();
+    showApp();
+  } catch (err) {
+    $("#auth-error").textContent = err.message;
+  }
+}
+
+function signOut() {
+  session = null;
+  auth.clear();
+  state.resumes = [];
+  state.apps = [];
+  showAuth();
+}
+
+function showApp() {
+  $("#auth").hidden = true;
+  $("#app").hidden = false;
+  $("#user-name").textContent = session.user.displayName;
+  refresh().catch((err) => toast(err.message));
+}
+
+// ---------- Import a job from its link ----------
+async function importJob(button) {
+  const url = $("#import-url").value.trim();
+  if (!url) return toast("Paste the link to the job posting first");
+  await busy(button, async () => {
+    try {
+      const job = await api("/api/applications/import", { method: "POST", body: { url } });
+      const form = $("#form-app");
+      const fill = (name, value) => { if (value != null && value !== "") form.elements[name].value = value; };
+      fill("company", job.company);
+      fill("position", job.position);
+      fill("location", job.location);
+      fill("jobUrl", job.jobUrl);
+      fill("jobDescription", job.jobDescription);
+      fill("salaryMin", job.salaryMin);
+      fill("salaryMax", job.salaryMax);
+      $("#form-app-error").textContent = "";
+      toast("Imported. Check the details, then Save.");
+    } catch (err) {
+      $("#form-app-error").textContent = err.message;
+    }
+  });
+}
+
 // ---------- Wiring ----------
 function init() {
+  $("#form-auth").onsubmit = submitAuth;
+  $("#auth-toggle").onclick = (e) => { e.preventDefault(); setAuthMode(!state.registering); };
+  $("#btn-logout").onclick = (e) => { e.preventDefault(); signOut(); };
+  $("#btn-import").onclick = (e) => importJob(e.target);
   setupDragAndDrop();
   $("#btn-new").onclick = () => openAppForm(null);
   $("#btn-resumes").onclick = openResumes;
@@ -336,7 +462,8 @@ function init() {
     clearTimeout(timer);
     timer = setTimeout(() => { state.search = e.target.value.trim(); refresh(); }, 250);
   };
-  refresh().catch((err) => toast(err.message));
+  if (session?.token) showApp();
+  else showAuth();
 }
 
 init();

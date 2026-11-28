@@ -17,6 +17,46 @@ namespace JobPilot.Api.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "8.0.11");
 
+            modelBuilder.Entity("JobPilot.Api.Models.CoverLetter", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("JobApplicationId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ResumeId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Tone")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobApplicationId");
+
+                    b.HasIndex("ResumeId");
+
+                    b.ToTable("CoverLetters");
+                });
+
             modelBuilder.Entity("JobPilot.Api.Models.FollowUp", b =>
                 {
                     b.Property<int>("Id")
@@ -103,9 +143,14 @@ namespace JobPilot.Api.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
 
                     b.HasIndex("Status");
+
+                    b.HasIndex("UserId", "Status");
 
                     b.ToTable("Applications");
                 });
@@ -174,7 +219,12 @@ namespace JobPilot.Api.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<int>("UserId")
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId");
 
                     b.ToTable("Resumes");
                 });
@@ -210,6 +260,55 @@ namespace JobPilot.Api.Migrations
                     b.ToTable("StageEvents");
                 });
 
+            modelBuilder.Entity("JobPilot.Api.Models.User", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("JobPilot.Api.Models.CoverLetter", b =>
+                {
+                    b.HasOne("JobPilot.Api.Models.JobApplication", "JobApplication")
+                        .WithMany("CoverLetters")
+                        .HasForeignKey("JobApplicationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("JobPilot.Api.Models.Resume", "Resume")
+                        .WithMany()
+                        .HasForeignKey("ResumeId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("JobApplication");
+
+                    b.Navigation("Resume");
+                });
+
             modelBuilder.Entity("JobPilot.Api.Models.FollowUp", b =>
                 {
                     b.HasOne("JobPilot.Api.Models.JobApplication", "JobApplication")
@@ -219,6 +318,17 @@ namespace JobPilot.Api.Migrations
                         .IsRequired();
 
                     b.Navigation("JobApplication");
+                });
+
+            modelBuilder.Entity("JobPilot.Api.Models.JobApplication", b =>
+                {
+                    b.HasOne("JobPilot.Api.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("JobPilot.Api.Models.MatchResult", b =>
@@ -238,6 +348,17 @@ namespace JobPilot.Api.Migrations
                     b.Navigation("Resume");
                 });
 
+            modelBuilder.Entity("JobPilot.Api.Models.Resume", b =>
+                {
+                    b.HasOne("JobPilot.Api.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
             modelBuilder.Entity("JobPilot.Api.Models.StageEvent", b =>
                 {
                     b.HasOne("JobPilot.Api.Models.JobApplication", "JobApplication")
@@ -251,6 +372,8 @@ namespace JobPilot.Api.Migrations
 
             modelBuilder.Entity("JobPilot.Api.Models.JobApplication", b =>
                 {
+                    b.Navigation("CoverLetters");
+
                     b.Navigation("FollowUps");
 
                     b.Navigation("Matches");

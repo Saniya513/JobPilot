@@ -2,13 +2,15 @@ using JobPilot.Api.Data;
 using JobPilot.Api.Dtos;
 using JobPilot.Api.Models;
 using JobPilot.Api.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace JobPilot.Api.Controllers;
 
 [ApiController]
-public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, ICoverLetterWriter writer, TimeProvider clock) : ControllerBase
+[Authorize]
+public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, ICoverLetterWriter writer, ICurrentUser currentUser, TimeProvider clock) : ControllerBase
 {
     // ---- Resumes ----
 
@@ -26,7 +28,7 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
     [HttpPost("api/resumes")]
     public async Task<ActionResult<ResumeDto>> CreateResume(CreateResumeRequest req)
     {
-        var resume = new Resume { Name = req.Name.Trim(), Content = req.Content, CreatedAt = clock.GetUtcNow().UtcDateTime };
+        var resume = new Resume { UserId = currentUser.UserId!.Value, Name = req.Name.Trim(), Content = req.Content, CreatedAt = clock.GetUtcNow().UtcDateTime };
         db.Resumes.Add(resume);
         await db.SaveChangesAsync();
         return CreatedAtAction(nameof(GetResume), new { id = resume.Id }, ResumeDto.From(resume));
@@ -93,7 +95,7 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
 
     // ---- Cover letters ----
 
-    /// <summary>Draft a cover letter for this application, based on a saved resume. Nothing is saved.</summary>
+    /// <summary>Draft a cover letter for this application from a saved resume. The draft is saved so you can edit it later.</summary>
     [HttpPost("api/applications/{applicationId:int}/cover-letter")]
     public async Task<ActionResult<CoverLetterDto>> CoverLetter(int applicationId, CoverLetterRequest req, CancellationToken ct)
     {
@@ -106,6 +108,58 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
         if (resume is null) return ValidationProblem(detail: $"Resume {req.ResumeId} does not exist.");
 
         var draft = await writer.DraftAsync(new CoverLetterInput(app.Company, app.Position, app.JobDescription, resume.Content, req.Tone, req.ApplicantName), ct);
-        return new CoverLetterDto(app.Id, resume.Id, draft.Text, draft.Provider, clock.GetUtcNow().UtcDateTime);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var letter = new CoverLetter
+        {
+            JobApplicationId = app.Id,
+            ResumeId = resume.Id,
+            Tone = (req.Tone ?? "professional").ToLowerInvariant(),
+            Text = draft.Text,
+            Provider = draft.Provider,
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
+        db.CoverLetters.Add(letter);
+        await db.SaveChangesAsync(ct);
+        return CreatedAtAction(nameof(GetCoverLetter), new { id = letter.Id }, CoverLetterDto.From(letter));
+    }
+
+    /// <summary>Saved cover letters for this application, newest first.</summary>
+    [HttpGet("api/applications/{applicationId:int}/cover-letters")]
+    public async Task<ActionResult<IEnumerable<CoverLetterDto>>> ListCoverLetters(int applicationId)
+    {
+        if (!await db.Applications.AnyAsync(a => a.Id == applicationId)) return NotFound();
+        var letters = await db.CoverLetters.AsNoTracking().Where(c => c.JobApplicationId == applicationId)
+            .OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).ToListAsync();
+        return letters.Select(CoverLetterDto.From).ToList();
+    }
+
+    [HttpGet("api/cover-letters/{id:int}")]
+    public async Task<ActionResult<CoverLetterDto>> GetCoverLetter(int id)
+    {
+        var letter = await db.CoverLetters.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id);
+        return letter is null ? NotFound() : CoverLetterDto.From(letter);
+    }
+
+    /// <summary>Save your edits to a cover letter.</summary>
+    [HttpPut("api/cover-letters/{id:int}")]
+    public async Task<ActionResult<CoverLetterDto>> UpdateCoverLetter(int id, UpdateCoverLetterRequest req)
+    {
+        var letter = await db.CoverLetters.FirstOrDefaultAsync(c => c.Id == id);
+        if (letter is null) return NotFound();
+        letter.Text = req.Text;
+        letter.UpdatedAt = clock.GetUtcNow().UtcDateTime;
+        await db.SaveChangesAsync();
+        return CoverLetterDto.From(letter);
+    }
+
+    [HttpDelete("api/cover-letters/{id:int}")]
+    public async Task<IActionResult> DeleteCoverLetter(int id)
+    {
+        var letter = await db.CoverLetters.FirstOrDefaultAsync(c => c.Id == id);
+        if (letter is null) return NotFound();
+        db.CoverLetters.Remove(letter);
+        await db.SaveChangesAsync();
+        return NoContent();
     }
 }

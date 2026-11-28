@@ -1,14 +1,17 @@
 using JobPilot.Api.Data;
 using JobPilot.Api.Dtos;
 using JobPilot.Api.Models;
+using JobPilot.Api.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace JobPilot.Api.Controllers;
 
 [ApiController]
+[Authorize]
 [Route("api/applications")]
-public class ApplicationsController(JobPilotDbContext db, TimeProvider clock) : ControllerBase
+public class ApplicationsController(JobPilotDbContext db, ICurrentUser currentUser, TimeProvider clock) : ControllerBase
 {
     /// <summary>List applications, optionally filtered by stage or a search term.</summary>
     [HttpGet]
@@ -53,6 +56,7 @@ public class ApplicationsController(JobPilotDbContext db, TimeProvider clock) : 
         var status = req.Status ?? ApplicationStatus.Saved;
         var app = new JobApplication
         {
+            UserId = currentUser.UserId!.Value,
             Company = req.Company.Trim(),
             Position = req.Position.Trim(),
             Location = req.Location,
@@ -109,6 +113,28 @@ public class ApplicationsController(JobPilotDbContext db, TimeProvider clock) : 
         await db.SaveChangesAsync();
         return ToDetail(app);
     }
+
+    /// <summary>
+    /// Read a job posting page and return its details (company, role, location, description, salary) to review
+    /// before saving with POST /api/applications. Nothing is saved.
+    /// </summary>
+    [HttpPost("import")]
+    public async Task<ActionResult<ImportedJob>> Import(ImportJobRequest req, [FromServices] JobImporter importer, CancellationToken ct)
+    {
+        try
+        {
+            var job = await importer.ImportAsync(req.Url.Trim(), ct);
+            if (job.Position is null && job.Company is null && job.JobDescription is null)
+                return UnprocessableEntity(new ProblemDetails { Title = "No job details were found on that page. Paste the description instead.", Status = 422 });
+            return job with { Company = Truncate(job.Company, 200), Position = Truncate(job.Position, 200) };
+        }
+        catch (JobImportException ex)
+        {
+            return UnprocessableEntity(new ProblemDetails { Title = ex.Message, Status = 422 });
+        }
+    }
+
+    private static string? Truncate(string? s, int max) => s is null || s.Length <= max ? s : s[..max];
 
     [HttpGet("{id:int}/history")]
     public async Task<ActionResult<IEnumerable<StageEventDto>>> History(int id)

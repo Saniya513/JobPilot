@@ -1,8 +1,30 @@
 # Example requests. Open in VS Code (REST Client) or Rider/Visual Studio and click "Send Request".
 @host = http://localhost:5080
+@token = {{login.response.body.token}}
+
+### 1. Create an account (once)
+POST {{host}}/api/auth/register
+Content-Type: application/json
+
+{ "email": "me@example.com", "password": "Password123", "displayName": "Saniya" }
+
+### 2. Sign in. Every request below uses this token.
+# @name login
+POST {{host}}/api/auth/login
+Content-Type: application/json
+
+{ "email": "me@example.com", "password": "Password123" }
+
+### Import a job from its posting link (returns details, saves nothing)
+POST {{host}}/api/applications/import
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "url": "https://boards.greenhouse.io/yourcompany/jobs/123456" }
 
 ### Create an application
 POST {{host}}/api/applications
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -15,39 +37,51 @@ Content-Type: application/json
 
 ### List applications in the Applied stage
 GET {{host}}/api/applications?status=Applied
+Authorization: Bearer {{token}}
 
 ### Move application 1 to Interviewing
 PATCH {{host}}/api/applications/1/status
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "status": "Interviewing", "note": "Phone screen booked for Monday" }
 
 ### Add a follow-up
 POST {{host}}/api/applications/1/followups
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "title": "Send thank-you email", "dueAt": "2026-11-20T15:00:00Z" }
 
 ### What's due this week
 GET {{host}}/api/followups/upcoming?days=7
+Authorization: Bearer {{token}}
 
 ### Save a resume
 POST {{host}}/api/resumes
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "name": "Main resume", "content": "Software Engineering Technician. C#, ASP.NET Core, PostgreSQL, React, REST APIs, Git." }
 
 ### Match resume 1 against application 1
 POST {{host}}/api/applications/1/match
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "resumeId": 1 }
 
 ### Draft a cover letter for application 1 from resume 1
 POST {{host}}/api/applications/1/cover-letter
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 { "resumeId": 1, "tone": "friendly", "applicantName": "Saniya" }
 
+### Saved cover letters for application 1
+GET {{host}}/api/applications/1/cover-letters
+Authorization: Bearer {{token}}
+
 ### Pipeline stats
 GET {{host}}/api/stats
+Authorization: Bearer {{token}}

@@ -1,12 +1,14 @@
 using JobPilot.Api.Data;
 using JobPilot.Api.Dtos;
 using JobPilot.Api.Models;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace JobPilot.Api.Controllers;
 
 [ApiController]
+[Authorize]
 public class FollowUpsController(JobPilotDbContext db, TimeProvider clock) : ControllerBase
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;

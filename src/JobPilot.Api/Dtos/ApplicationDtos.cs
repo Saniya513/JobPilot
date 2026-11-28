@@ -26,6 +26,8 @@ public record UpdateApplicationRequest(
     DateTime? AppliedOn,
     string? Notes);
 
+public record ImportJobRequest([Required, MaxLength(2000)] string Url);
+
 public record ChangeStatusRequest([Required] ApplicationStatus Status, string? Note);
 
 public record ApplicationSummary(

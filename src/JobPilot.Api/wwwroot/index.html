@@ -7,6 +7,21 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+  <!-- Sign in / create account. Shown until the browser has a valid token. -->
+  <section id="auth" class="auth" hidden>
+    <form id="form-auth" class="auth-card">
+      <div class="brand">JobPilot</div>
+      <p class="sub" id="auth-sub">Sign in to your job search.</p>
+      <label id="auth-name-row" hidden>Your name <input name="displayName" maxlength="100" autocomplete="name"></label>
+      <label>Email <input name="email" type="email" required autocomplete="email"></label>
+      <label>Password <input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
+      <p class="error" id="auth-error"></p>
+      <button type="submit" class="primary wide" id="auth-submit">Sign in</button>
+      <p class="sub center"><a href="#" id="auth-toggle">New here? Create an account</a></p>
+    </form>
+  </section>
+
+  <div id="app" hidden>
   <header class="topbar">
     <div class="brand">JobPilot <span>job search tracker</span></div>
     <input id="search" type="search" placeholder="Search company or role">
@@ -14,12 +29,14 @@
       <button id="btn-resumes" class="ghost">Resumes</button>
       <a class="ghost button" href="/swagger">API</a>
       <button id="btn-new" class="primary">+ New application</button>
+      <span class="user"><span id="user-name"></span> <a href="#" id="btn-logout">Sign out</a></span>
     </div>
   </header>
 
   <section id="stats" class="stats" aria-live="polite"></section>
   <section id="due" class="due" hidden></section>
   <main id="board" class="board" aria-label="Applications by stage"></main>
+  </div>
 
   <!-- Side panel for one application -->
   <aside id="drawer" class="drawer" hidden>
@@ -33,6 +50,10 @@
   <dialog id="dlg-app">
     <form id="form-app" method="dialog">
       <h2 id="form-app-title">New application</h2>
+      <div class="row" id="import-row">
+        <label>Import from a posting link <input id="import-url" type="url" placeholder="https://company.com/careers/job-123"></label>
+        <button type="button" id="btn-import">Import</button>
+      </div>
       <label>Company <input name="company" required maxlength="200"></label>
       <label>Position <input name="position" required maxlength="200"></label>
       <label>Location <input name="location"></label>

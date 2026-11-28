@@ -3,6 +3,8 @@ namespace JobPilot.Api.Models;
 public class JobApplication
 {
     public int Id { get; set; }
+    public int UserId { get; set; }
+    public User? User { get; set; }
     public required string Company { get; set; }
     public required string Position { get; set; }
     public string? Location { get; set; }
@@ -19,4 +21,5 @@ public class JobApplication
     public List<StageEvent> StageHistory { get; set; } = new();
     public List<FollowUp> FollowUps { get; set; } = new();
     public List<MatchResult> Matches { get; set; } = new();
+    public List<CoverLetter> CoverLetters { get; set; } = new();
 }

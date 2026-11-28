@@ -16,7 +16,8 @@ public class ApiTests : IClassFixture<JobPilotFactory>
     public ApiTests(JobPilotFactory factory)
     {
         _factory = factory;
-        _http = factory.CreateClient();
+        // Each test class instance is a fresh user, so tests don't see each other's data.
+        _http = factory.CreateSignedInClient().GetAwaiter().GetResult();
     }
 
     private async Task<ApplicationDetail> CreateApplication(string company = "Acme", string? description = null, ApplicationStatus? status = null)
@@ -150,7 +151,7 @@ public class ApiTests : IClassFixture<JobPilotFactory>
 
         var res = await _http.PostAsJsonAsync($"/api/applications/{app.Id}/cover-letter",
             new CoverLetterRequest(resume.Id, "friendly", "Saniya"), Json);
-        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
         var letter = (await res.Content.ReadFromJsonAsync<CoverLetterDto>(Json))!;
 
         Assert.Equal("template", letter.Provider);
@@ -179,5 +180,34 @@ public class ApiTests : IClassFixture<JobPilotFactory>
         Assert.Contains("<title>JobPilot</title>", html);
         var js = await _http.GetAsync("/app.js");
         Assert.Equal(HttpStatusCode.OK, js.StatusCode);
+    }
+
+    [Fact]
+    public async Task Cover_letters_are_saved_listed_edited_and_deleted()
+    {
+        var app = await CreateApplication("LetterCo", "C# and SQL role");
+        var resume = (await (await _http.PostAsJsonAsync("/api/resumes", new CreateResumeRequest("CV", "C# developer"), Json))
+            .Content.ReadFromJsonAsync<ResumeDto>(Json))!;
+        var first = (await (await _http.PostAsJsonAsync($"/api/applications/{app.Id}/cover-letter", new CoverLetterRequest(resume.Id, "concise", null), Json))
+            .Content.ReadFromJsonAsync<CoverLetterDto>(Json))!;
+        await _http.PostAsJsonAsync($"/api/applications/{app.Id}/cover-letter", new CoverLetterRequest(resume.Id, null, null), Json);
+
+        var list = (await _http.GetFromJsonAsync<List<CoverLetterDto>>($"/api/applications/{app.Id}/cover-letters", Json))!;
+        Assert.Equal(2, list.Count);
+        Assert.Equal("concise", list.Single(l => l.Id == first.Id).Tone);
+
+        var edited = await _http.PutAsJsonAsync($"/api/cover-letters/{first.Id}", new UpdateCoverLetterRequest("My edited letter"), Json);
+        Assert.Equal("My edited letter", (await edited.Content.ReadFromJsonAsync<CoverLetterDto>(Json))!.Text);
+        Assert.Equal("My edited letter", (await _http.GetFromJsonAsync<CoverLetterDto>($"/api/cover-letters/{first.Id}", Json))!.Text);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await _http.DeleteAsync($"/api/cover-letters/{first.Id}")).StatusCode);
+        Assert.Single((await _http.GetFromJsonAsync<List<CoverLetterDto>>($"/api/applications/{app.Id}/cover-letters", Json))!);
+    }
+
+    [Fact]
+    public async Task Health_endpoint_is_public()
+    {
+        var res = await _factory.CreateClient().GetAsync("/health");
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
     }
 }

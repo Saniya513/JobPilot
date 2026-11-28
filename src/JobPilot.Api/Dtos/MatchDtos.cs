@@ -28,4 +28,9 @@ public record MatchResultDto(int Id, int? ApplicationId, int? ResumeId, int Scor
 /// <param name="Tone">"professional" (default), "friendly" or "concise".</param>
 public record CoverLetterRequest([Required] int ResumeId, [RegularExpression("(?i)professional|friendly|concise")] string? Tone, [MaxLength(200)] string? ApplicantName);
 
-public record CoverLetterDto(int ApplicationId, int ResumeId, string Text, string Provider, DateTime CreatedAt);
+public record UpdateCoverLetterRequest([Required, MaxLength(20000)] string Text);
+
+public record CoverLetterDto(int Id, int ApplicationId, int? ResumeId, string Tone, string Text, string Provider, DateTime CreatedAt, DateTime UpdatedAt)
+{
+    public static CoverLetterDto From(CoverLetter c) => new(c.Id, c.JobApplicationId, c.ResumeId, c.Tone, c.Text, c.Provider, c.CreatedAt, c.UpdatedAt);
+}

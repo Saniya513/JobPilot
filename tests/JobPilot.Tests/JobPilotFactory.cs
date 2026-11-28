@@ -1,4 +1,8 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using JobPilot.Api.Data;
+using JobPilot.Api.Dtos;
 using JobPilot.Api.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -25,8 +29,13 @@ public class JobPilotFactory : WebApplicationFactory<Program>
 
     public JobPilotFactory() => _connection.Open();
 
+    /// <summary>Pages the fake "internet" serves to the job importer, by URL.</summary>
+    public Dictionary<string, string> WebPages { get; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
+        builder.UseSetting("Jwt:Key", "test-signing-key-test-signing-key-0123456789");
+        builder.UseSetting("RateLimiting:AuthPerMinute", "10000");
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<DbContextOptions<JobPilotDbContext>>();
@@ -38,7 +47,21 @@ public class JobPilotFactory : WebApplicationFactory<Program>
             services.AddScoped<IResumeMatcher, KeywordResumeMatcher>();
             services.RemoveAll<ICoverLetterWriter>();
             services.AddScoped<ICoverLetterWriter, TemplateCoverLetterWriter>();
+            // Never call real websites from tests either.
+            services.AddHttpClient<JobImporter>().ConfigurePrimaryHttpMessageHandler(() => new FakeWebHandler(WebPages));
         });
+    }
+
+    /// <summary>Registers a new user and returns an HttpClient that sends their token on every request.</summary>
+    public async Task<HttpClient> CreateSignedInClient(string? name = null)
+    {
+        var http = CreateClient();
+        var email = $"{name ?? "user"}-{Guid.NewGuid():N}@example.com";
+        var res = await http.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, "Password123!", name ?? "Test User"));
+        res.EnsureSuccessStatusCode();
+        var auth = (await res.Content.ReadFromJsonAsync<AuthResponse>())!;
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.Token);
+        return http;
     }
 
     protected override void Dispose(bool disposing)
@@ -46,4 +69,12 @@ public class JobPilotFactory : WebApplicationFactory<Program>
         base.Dispose(disposing);
         if (disposing) _connection.Dispose();
     }
+}
+
+public class FakeWebHandler(Dictionary<string, string> pages) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+        Task.FromResult(pages.TryGetValue(request.RequestUri!.ToString(), out var html)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(html, System.Text.Encoding.UTF8, "text/html") }
+            : new HttpResponseMessage(HttpStatusCode.Forbidden));
 }

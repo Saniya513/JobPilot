@@ -6,14 +6,20 @@ Job hunting means keeping track of many applications, stages and follow-ups. Job
 
 ![JobPilot board](docs/board.png)
 
+| Sign in | Application panel: match score and saved cover letter |
+|---|---|
+| ![Sign in](docs/login.png) | ![Application panel](docs/application-panel.png) |
+
+- Sign up and log in: each person sees only their own applications and resumes
+- Import a job by pasting its posting link: company, role, location, salary and description are filled in for you
 - Track applications and move them through stages (Saved → Applied → Screening → Interviewing → Offer …), with a full history of every move
 - Set follow-up reminders and see what's overdue or due this week
 - Save your resumes and score them against a job description, with matched skills, missing skills and suggested edits
-- Draft a cover letter for any application from your saved resume, in a professional, friendly or concise tone
+- Draft a cover letter for any application from your saved resume, in a professional, friendly or concise tone, then edit and keep it
 - Pipeline stats: how many applications are in each stage and your response rate
 - A Kanban board in the browser: drag a card to a new column to move it to that stage
 
-**Stack:** C# 12 · .NET 8 · ASP.NET Core Web API · Entity Framework Core 8 · SQLite · Claude API (Anthropic C# SDK) · HTML/CSS/JavaScript · xUnit · Swagger · GitHub Actions
+**Stack:** C# 12 · .NET 8 · ASP.NET Core Web API · JWT authentication · Entity Framework Core 8 · SQLite · Claude API (Anthropic C# SDK) · HTML/CSS/JavaScript · xUnit · Swagger · Docker · GitHub Actions
 
 ---
 
@@ -27,9 +33,9 @@ cd JobPilot
 dotnet run --project src/JobPilot.Api
 ```
 
-Open **http://localhost:5080** for the board. Click **+ New application** to add a job, **Resumes** to save a resume, and click any card to open its panel: change stage, add follow-ups, score your resume and draft a cover letter.
+Open **http://localhost:5080** for the board. Create an account (it stays on your computer), then click **+ New application** to add a job, **Resumes** to save a resume, and click any card to open its panel: change stage, add follow-ups, score your resume and draft a cover letter.
 
-Open **http://localhost:5080/swagger** to see the raw API. Swagger lists every endpoint and lets you send requests from the browser. The database file `jobpilot.db` is created on first run.
+Open **http://localhost:5080/swagger** to see the raw API. Swagger lists every endpoint and lets you send requests from the browser. Call `POST /api/auth/register` or `/api/auth/login`, copy the `token` from the answer, click **Authorize** at the top and paste it in; after that every request is sent as you. The database file `jobpilot.db` is created on first run.
 
 `src/JobPilot.Api/JobPilot.Api.http` has ready-made example requests you can send from VS Code (REST Client extension), Rider or Visual Studio.
 
@@ -44,6 +50,15 @@ dotnet user-secrets set ANTHROPIC_API_KEY "sk-ant-..."
 ```
 
 (or set the `ANTHROPIC_API_KEY` environment variable). Every match result says which matcher produced it in its `provider` field: `claude` or `keyword`. Cover letters do the same: `claude` or `template`.
+
+### Run it in Docker
+
+```bash
+docker build -t jobpilot .
+docker run -p 8080:8080 -e Jwt__Key="$(openssl rand -base64 48)" -v jobpilot-data:/data jobpilot
+```
+
+Then open http://localhost:8080. To put it online, see **[DEPLOY.md](DEPLOY.md)**.
 
 ### Run the tests
 
@@ -83,6 +98,7 @@ JobPilot.sln
 ├── src/JobPilot.Api/
 │   ├── Program.cs            Startup: registers services, database, Swagger; picks the AI services
 │   ├── Controllers/          The HTTP endpoints
+│   │   ├── AuthController.cs           register, login, who am I
 │   │   ├── ApplicationsController.cs   applications, stage changes, history, stats
 │   │   ├── FollowUpsController.cs      follow-up reminders
 │   │   └── MatchingController.cs       resumes, resume-to-job matching, cover letters
@@ -90,7 +106,7 @@ JobPilot.sln
 │   ├── Dtos/                 Shapes of request and response JSON
 │   ├── Data/JobPilotDbContext.cs       EF Core's view of the database
 │   ├── Migrations/           Generated code that creates/updates the tables
-│   ├── Services/             AI logic: Claude and keyword matchers, skill catalog, cover letter writers
+│   ├── Services/             Auth (tokens, current user), job import, AI: matchers, skill catalog, cover letter writers
 │   └── wwwroot/              The board web app (index.html, styles.css, app.js), served at "/"
 └── tests/JobPilot.Tests/     xUnit tests: unit tests + full API tests
 ```
@@ -144,9 +160,29 @@ The board is plain HTML, CSS and JavaScript in `src/JobPilot.Api/wwwroot/`, with
 - Clicking a card opens a side panel built from `GET /api/applications/{id}`, with buttons for follow-ups, matching and cover letters.
 - Every piece of user text goes through an `esc()` function before it's put into the page, so a company name like `<script>` shows as text instead of running.
 
+### How accounts and login work
+
+1. **Register** (`POST /api/auth/register`): the password is hashed with ASP.NET Core Identity's `PasswordHasher` (PBKDF2 with a random salt, many rounds). Only the hash is stored, so even someone with the database file can't read passwords.
+2. **Login** (`POST /api/auth/login`): the hash is checked and the API returns a **JWT** (JSON Web Token), a signed string that says "this is user 7, valid for 7 days". The signature uses the secret `Jwt:Key`, so nobody can forge or edit a token without it.
+3. **Every other request** sends `Authorization: Bearer <token>`. ASP.NET Core's JWT middleware checks the signature and expiry; controllers marked `[Authorize]` answer `401` without a valid token.
+4. **Data isolation**: every `JobApplication` and `Resume` has a `UserId`. `JobPilotDbContext` adds an EF Core **global query filter** (`a => a.UserId == CurrentUserId`) to every table, so every query, including ones written later, sees only the signed-in user's rows. Asking for someone else's application by id gives `404`, as if it didn't exist. A test (`Users_only_see_their_own_data`) checks this for lists, reads, deletes, stats, follow-ups and matching.
+5. Login and register are rate-limited to 10 tries per minute per IP address, and a wrong email and a wrong password get the same answer, so the API doesn't reveal who has an account.
+
+The board keeps the token in the browser's `localStorage` and signs you out automatically when the API answers `401`.
+
+> Upgrading from version 1: the migration that adds accounts deletes rows created before accounts existed, because they have no owner.
+
+### How importing a job works
+
+`POST /api/applications/import` with `{ "url": "https://..." }` downloads the posting and returns its details for you to check before saving. Nothing is saved.
+- Most job boards (Greenhouse, Lever, Workday, company career pages) embed a **schema.org `JobPosting`** as JSON-LD for Google Jobs. `JobPostingParser` finds it and reads the title, company, location (or "Remote"), salary range and description, turning the description's HTML into plain text with bullet points.
+- If there's no JSON-LD, it falls back to the page's `<title>` and meta tags ("Backend Developer at Acme | Careers" → role and company).
+- **SSRF protection**: a server that fetches any URL a user types could be tricked into reading its own private network (like a cloud metadata service at 169.254.169.254). The importer's `ConnectCallback` checks the real IP address right before connecting and refuses loopback, private, link-local and similar ranges. Checking at connect time also stops a public hostname that resolves to a private IP.
+- Pages are capped at 3 MB and 15 seconds. Some sites (LinkedIn, Indeed) block automated reading; then you paste the description yourself.
+
 ### How cover letters work
 
-`POST /api/applications/{id}/cover-letter` with `{ "resumeId": 1, "tone": "friendly", "applicantName": "Saniya" }` returns a draft. Nothing is saved: it's a starting point you edit and copy.
+`POST /api/applications/{id}/cover-letter` with `{ "resumeId": 1, "tone": "friendly", "applicantName": "Saniya" }` writes a draft and saves it. In the board each saved letter is an editable text box with **Save edits**, **Copy** and **Delete** (`PUT` / `DELETE /api/cover-letters/{id}`).
 - **Claude writer (`ClaudeCoverLetterWriter`)**: the system prompt asks for 250–350 words, grounded only in what the resume shows, and forbids inventing experience, employers or numbers. Same fallback rule as matching: if the call fails, you get the template letter instead.
 - **Template writer (`TemplateCoverLetterWriter`)**: works offline. It reuses the keyword matcher to find the skills the posting and the resume share, and names up to four of them in a short letter.
 
@@ -169,9 +205,9 @@ The board is plain HTML, CSS and JavaScript in `src/JobPilot.Api/wwwroot/`, with
 
 ### Tests
 
-`tests/JobPilot.Tests` has two kinds of tests (16 in total):
-- **Unit tests** for the keyword matcher and skill catalog: aliases, word boundaries, implied skills, scoring.
-- **Integration tests** that start the whole API in memory with `WebApplicationFactory`, backed by an in-memory SQLite database, and call it over HTTP exactly like a real client: creating applications, validation errors, stage history, follow-up due dates, matching, cover letters, deleting, and that the board is served at `/`.
+`tests/JobPilot.Tests` has two kinds of tests (41 in total):
+- **Unit tests** for the keyword matcher and skill catalog (aliases, word boundaries, implied skills, scoring), the job posting parser (JSON-LD, meta tags, salary, remote) and the SSRF address check.
+- **Integration tests** that start the whole API in memory with `WebApplicationFactory`, backed by an in-memory SQLite database, and call it over HTTP exactly like a real client: creating applications, validation errors, stage history, follow-up due dates, matching, cover letters, deleting, and that the board is served at `/`. Auth tests cover register, login, bad passwords, missing tokens and that two users can't see each other's data. Each test signs in as a fresh user, and a fake web handler stands in for real job sites.
 
 GitHub Actions runs the build and all tests on every push and pull request (`.github/workflows/ci.yml`).
 
@@ -179,10 +215,16 @@ GitHub Actions runs the build and all tests on every push and pull request (`.gi
 
 ## API reference
 
+All routes except register, login and `/health` need `Authorization: Bearer <token>`.
+
 | Method | Route | What it does |
 |---|---|---|
+| POST | `/api/auth/register` | Create an account, returns a token |
+| POST | `/api/auth/login` | Sign in, returns a token |
+| GET | `/api/auth/me` | The signed-in user |
 | GET | `/api/applications?status=&search=` | List applications, filter by stage or company/position |
 | POST | `/api/applications` | Create an application |
+| POST | `/api/applications/import` | Read a job posting link and return its details (not saved) |
 | GET | `/api/applications/{id}` | One application with its stage history and follow-ups |
 | PUT | `/api/applications/{id}` | Edit an application's details |
 | PATCH | `/api/applications/{id}/status` | Move it to a new stage (recorded in history) |
@@ -198,11 +240,14 @@ GitHub Actions runs the build and all tests on every push and pull request (`.gi
 | POST | `/api/applications/{id}/match` | Score a saved resume against this application |
 | GET | `/api/applications/{id}/matches` | Past match results for this application |
 | POST | `/api/match` | Score pasted resume text against a pasted job description |
-| POST | `/api/applications/{id}/cover-letter` | Draft a cover letter from a saved resume (`tone`: professional, friendly, concise) |
+| POST | `/api/applications/{id}/cover-letter` | Draft and save a cover letter from a saved resume (`tone`: professional, friendly, concise) |
+| GET | `/api/applications/{id}/cover-letters` | Saved cover letters for this application |
+| GET / PUT / DELETE | `/api/cover-letters/{id}` | Read, edit, delete a cover letter |
+| GET | `/health` | Health check for hosting providers |
 
 ## Ideas for what's next
 
-- User accounts with ASP.NET Core Identity and JWT, so each person sees only their own data
-- Import jobs from a posting URL
-- Save cover letter drafts and edit them in the app
-- Deploy it (Azure App Service or a Docker container on Render/Fly.io)
+- Password reset by email, and refresh tokens so you stay signed in safely for longer
+- Use Claude to read job pages that have no JSON-LD
+- Email reminders for follow-ups that are due
+- PostgreSQL instead of SQLite if it ever runs on more than one server
