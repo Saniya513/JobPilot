@@ -205,9 +205,10 @@ The board keeps the token in the browser's `localStorage` and signs you out auto
 
 ### Tests
 
-`tests/JobPilot.Tests` has two kinds of tests (41 in total):
+`tests/JobPilot.Tests` has three kinds of tests (59 in total):
 - **Unit tests** for the keyword matcher and skill catalog (aliases, word boundaries, implied skills, scoring), the job posting parser (JSON-LD, meta tags, salary, remote) and the SSRF address check.
 - **Integration tests** that start the whole API in memory with `WebApplicationFactory`, backed by an in-memory SQLite database, and call it over HTTP exactly like a real client: creating applications, validation errors, stage history, follow-up due dates, matching, cover letters, deleting, and that the board is served at `/`. Auth tests cover register, login, bad passwords, missing tokens and that two users can't see each other's data. Each test signs in as a fresh user, and a fake web handler stands in for real job sites.
+- **Claude tests** (`ClaudeServicesTests.cs`) check the Claude matcher and cover letter writer without an API key: a fake handler plays the part of the Claude API, records what the app sends (model, JSON schema, resume and posting) and replies with canned answers. They cover good answers, out-of-range scores, refusals, answers that aren't JSON, and API errors (wrong key, rate limit, outage), where the app must fall back to the offline matcher and template.
 
 GitHub Actions runs the build and all tests on every push and pull request (`.github/workflows/ci.yml`).
 
