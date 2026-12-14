@@ -1,0 +1,35 @@
+# Render Blueprint: one click creates the web app and a PostgreSQL database and wires them together.
+# In the Render dashboard: New + > Blueprint > pick this repo. See DEPLOY.md.
+services:
+  - type: web
+    name: jobpilot
+    runtime: docker            # builds the Dockerfile in this repo
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT              # tells Render which port the container listens on
+        value: "8080"
+      - key: Jwt__Key          # random secret, made once by Render
+        generateValue: true
+      - key: Database__Provider
+        value: Postgres
+      - key: ConnectionStrings__JobPilot
+        fromDatabase:
+          name: jobpilot-db
+          property: connectionString
+      - key: ANTHROPIC_API_KEY # optional: Render asks you for it during setup; leave empty for offline mode
+        sync: false
+      - key: Email__Host       # optional SMTP settings for password reset emails
+        sync: false
+      - key: Email__Username
+        sync: false
+      - key: Email__Password
+        sync: false
+      - key: Email__From
+        sync: false
+
+databases:
+  - name: jobpilot-db
+    plan: free                 # free Render databases expire after 30 days; pick a paid plan to keep data
+    databaseName: jobpilot
+    user: jobpilot
