@@ -4,10 +4,12 @@
 const STAGES = ["Saved", "Applied", "Screening", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
 const $ = (sel, root = document) => root.querySelector(sel);
 
-const state = { apps: [], resumes: [], search: "", openId: null, editingId: null, registering: false };
+const state = { apps: [], resumes: [], search: "", openId: null, editingId: null, authMode: "signin", resetToken: null };
 
-// ---------- Sign-in token ----------
-// The token from /api/auth/login is kept in localStorage so a page refresh doesn't sign you out.
+// ---------- Sign-in tokens ----------
+// Login returns a short-lived access token (15 minutes) and a refresh token (30 days). Both are kept in
+// localStorage so a page refresh doesn't sign you out. When the access token expires, the API answers 401
+// and api() quietly trades the refresh token for a new pair, then repeats the request.
 const auth = {
   get() { try { return JSON.parse(localStorage.getItem("jobpilot.auth")); } catch { return null; } },
   set(value) { try { localStorage.setItem("jobpilot.auth", JSON.stringify(value)); } catch { /* private mode */ } },
@@ -15,13 +17,38 @@ const auth = {
 };
 let session = auth.get();
 
+function saveSession(res) {
+  session = { token: res.token, refreshToken: res.refreshToken, user: res.user };
+  auth.set(session);
+}
+
+// Several requests can hit an expired token at once; they all wait for the same single refresh.
+let refreshing = null;
+function refreshSession() {
+  if (!session?.refreshToken) return Promise.resolve(false);
+  refreshing ??= fetch("/api/auth/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refreshToken: session.refreshToken }),
+  })
+    .then(async (res) => {
+      if (!res.ok) return false;
+      saveSession(await res.json());
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => { refreshing = null; });
+  return refreshing;
+}
+
 // ---------- API helper ----------
-async function api(path, options = {}) {
+async function api(path, options = {}, retried = false) {
   const headers = {};
   if (options.body) headers["Content-Type"] = "application/json";
   if (session?.token) headers.Authorization = `Bearer ${session.token}`;
   const res = await fetch(path, { ...options, headers, body: options.body ? JSON.stringify(options.body) : undefined });
   if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    if (!retried && await refreshSession()) return api(path, options, true);
     signOut();
     throw new Error("Please sign in again.");
   }
@@ -360,29 +387,58 @@ function showAuth() {
   $("#app").hidden = true;
   $("#drawer").hidden = true;
   $("#auth").hidden = false;
-  setAuthMode(false);
+  setAuthMode(state.resetToken ? "reset" : "signin");
 }
 
-function setAuthMode(registering) {
-  state.registering = registering;
-  $("#auth-name-row").hidden = !registering;
-  $("#auth-name-row input").required = registering;
-  $("#auth-submit").textContent = registering ? "Create account" : "Sign in";
-  $("#auth-sub").textContent = registering ? "Create an account to start tracking applications." : "Sign in to your job search.";
-  $("#auth-toggle").textContent = registering ? "Already have an account? Sign in" : "New here? Create an account";
-  $("[name=password]", $("#form-auth")).autocomplete = registering ? "new-password" : "current-password";
+// The sign-in card has four modes: signin, register, forgot (ask for a reset email) and reset (choose a new password).
+function setAuthMode(mode) {
+  state.authMode = mode;
+  const f = $("#form-auth");
+  const show = (id, visible) => {
+    $(id).hidden = !visible;
+    const input = $("input", $(id));
+    if (input) input.required = visible;
+  };
+  show("#auth-name-row", mode === "register");
+  show("#auth-email-row", mode !== "reset");
+  show("#auth-password-row", mode !== "forgot");
+  $("#auth-forgot-row").hidden = mode !== "signin";
+  $("#auth-password-label").textContent = mode === "reset" ? "New password" : "Password";
+  $("[name=password]", f).autocomplete = mode === "signin" ? "current-password" : "new-password";
+  $("#auth-submit").textContent = { signin: "Sign in", register: "Create account", forgot: "Email me a reset link", reset: "Set new password" }[mode];
+  $("#auth-sub").textContent = {
+    signin: "Sign in to your job search.",
+    register: "Create an account to start tracking applications.",
+    forgot: "Enter your email and we'll send you a link to choose a new password.",
+    reset: "Choose a new password for your account.",
+  }[mode];
+  $("#auth-toggle").textContent = mode === "signin" ? "New here? Create an account" : "Back to sign in";
   $("#auth-error").textContent = "";
+  $("#auth-notice").textContent = "";
 }
 
 async function submitAuth(e) {
   e.preventDefault();
   const f = new FormData(e.target);
-  const body = { email: f.get("email"), password: f.get("password") };
-  if (state.registering) body.displayName = f.get("displayName");
+  const mode = state.authMode;
   try {
-    const res = await api(state.registering ? "/api/auth/register" : "/api/auth/login", { method: "POST", body });
-    session = { token: res.token, user: res.user };
-    auth.set(session);
+    if (mode === "forgot") {
+      const res = await api("/api/auth/forgot-password", { method: "POST", body: { email: f.get("email") } });
+      e.target.reset();
+      $("#auth-notice").textContent = res?.message || "Check your email for a reset link.";
+      return;
+    }
+    if (mode === "reset") {
+      await api("/api/auth/reset-password", { method: "POST", body: { token: state.resetToken, newPassword: f.get("password") } });
+      state.resetToken = null;
+      e.target.reset();
+      setAuthMode("signin");
+      $("#auth-notice").textContent = "Password changed. Sign in with your new password.";
+      return;
+    }
+    const body = { email: f.get("email"), password: f.get("password") };
+    if (mode === "register") body.displayName = f.get("displayName");
+    saveSession(await api(mode === "register" ? "/api/auth/register" : "/api/auth/login", { method: "POST", body }));
     e.target.reset();
     showApp();
   } catch (err) {
@@ -391,6 +447,10 @@ async function submitAuth(e) {
 }
 
 function signOut() {
+  // Tell the server to stop accepting this refresh token. Fire and forget: signing out locally works regardless.
+  if (session?.refreshToken) {
+    fetch("/api/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken: session.refreshToken }) }).catch(() => {});
+  }
   session = null;
   auth.clear();
   state.resumes = [];
@@ -429,10 +489,23 @@ async function importJob(button) {
   });
 }
 
+// A password reset email links to /#reset-password=TOKEN. Take the token, clear it from the address bar,
+// and sign out of any current session so the reset form shows.
+function takeResetToken() {
+  const reset = location.hash.match(/^#reset-password=([\w-]+)$/);
+  if (!reset) return false;
+  state.resetToken = reset[1];
+  history.replaceState(null, "", location.pathname);
+  session = null;
+  auth.clear();
+  return true;
+}
+
 // ---------- Wiring ----------
 function init() {
   $("#form-auth").onsubmit = submitAuth;
-  $("#auth-toggle").onclick = (e) => { e.preventDefault(); setAuthMode(!state.registering); };
+  $("#auth-toggle").onclick = (e) => { e.preventDefault(); state.resetToken = null; setAuthMode(state.authMode === "signin" ? "register" : "signin"); };
+  $("#auth-forgot").onclick = (e) => { e.preventDefault(); setAuthMode("forgot"); };
   $("#btn-logout").onclick = (e) => { e.preventDefault(); signOut(); };
   $("#btn-import").onclick = (e) => importJob(e.target);
   setupDragAndDrop();
@@ -462,6 +535,8 @@ function init() {
     clearTimeout(timer);
     timer = setTimeout(() => { state.search = e.target.value.trim(); refresh(); }, 250);
   };
+  window.addEventListener("hashchange", () => { if (takeResetToken()) showAuth(); });
+  takeResetToken();
   if (session?.token) showApp();
   else showAuth();
 }

@@ -12,7 +12,7 @@ using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers()
+builder.Services.AddControllers(o => o.Filters.Add<AiLimitExceptionFilter>())
     .AddJsonOptions(o => o.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(o =>
@@ -37,6 +37,7 @@ if (jwt.Key.Length < 32)
     throw new InvalidOperationException("Set Jwt:Key to a random secret of at least 32 characters (environment variable Jwt__Key).");
 builder.Services.AddSingleton(jwt);
 builder.Services.AddSingleton<TokenService>();
+builder.Services.AddScoped<AuthSessionService>();
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
@@ -52,7 +53,15 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 });
 builder.Services.AddAuthorization();
 
-// Slow down password guessing: at most 10 login/register attempts per minute per IP address.
+// ---- Email (password reset links) ----
+// With Email:Host set, mail goes out over SMTP; without it, emails are written to the log so reset works locally.
+var email = builder.Configuration.GetSection(EmailOptions.Section).Get<EmailOptions>() ?? new EmailOptions();
+builder.Services.AddSingleton(email);
+builder.Services.AddSingleton(AppOptions.From(builder.Configuration));
+if (string.IsNullOrWhiteSpace(email.Host)) builder.Services.AddSingleton<IEmailSender, LogEmailSender>();
+else builder.Services.AddSingleton<IEmailSender, SmtpEmailSender>();
+
+// Slow down password guessing: at most 10 login/register/reset attempts per minute per IP address.
 var authPerMinute = builder.Configuration.GetValue("RateLimiting:AuthPerMinute", 10);
 builder.Services.AddRateLimiter(o =>
 {
@@ -78,25 +87,33 @@ builder.Services.AddHttpClient<JobImporter>(c =>
 
 builder.Services.AddHealthChecks();
 
-builder.Services.AddDbContext<JobPilotDbContext>(o =>
-    o.UseSqlite(builder.Configuration.GetConnectionString("JobPilot") ?? "Data Source=jobpilot.db",
-        sqlite => sqlite.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery)));
+// SQLite by default; PostgreSQL when Database:Provider is "Postgres".
+builder.Services.AddJobPilotDatabase(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
 
-// AI matching: use Claude when an API key is configured, otherwise the offline keyword matcher.
+// AI: use Claude when an API key is configured, otherwise offline fallbacks (keyword matcher, template letters).
 var matching = builder.Configuration.GetSection(MatchingOptions.Section).Get<MatchingOptions>() ?? new MatchingOptions();
 builder.Services.AddSingleton(matching);
+builder.Services.AddSingleton(builder.Configuration.GetSection(AiOptions.Section).Get<AiOptions>() ?? new AiOptions());
+builder.Services.AddScoped<AiResultCache>();
+builder.Services.AddScoped<AiUsageLimiter>();
 var apiKey = builder.Configuration["ANTHROPIC_API_KEY"];
 if (!string.IsNullOrWhiteSpace(apiKey))
 {
     builder.Services.AddSingleton(new AnthropicClient { ApiKey = apiKey });
-    builder.Services.AddScoped<IResumeMatcher, ClaudeResumeMatcher>();
-    builder.Services.AddScoped<ICoverLetterWriter, ClaudeCoverLetterWriter>();
+    builder.Services.AddScoped<ClaudeResumeMatcher>();
+    builder.Services.AddScoped<ClaudeCoverLetterWriter>();
+    builder.Services.AddScoped<ClaudeJobPageExtractor>();
+    // The "Budgeted" wrappers add the saved-answer cache and the per-user daily limit around each Claude call.
+    builder.Services.AddScoped<IResumeMatcher, BudgetedResumeMatcher>();
+    builder.Services.AddScoped<ICoverLetterWriter, BudgetedCoverLetterWriter>();
+    builder.Services.AddScoped<IJobPageExtractor, BudgetedJobPageExtractor>();
 }
 else
 {
     builder.Services.AddScoped<IResumeMatcher, KeywordResumeMatcher>();
     builder.Services.AddScoped<ICoverLetterWriter, TemplateCoverLetterWriter>();
+    builder.Services.AddScoped<IJobPageExtractor, NoJobPageExtractor>();
 }
 
 builder.Services.AddCors(o => o.AddDefaultPolicy(p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));

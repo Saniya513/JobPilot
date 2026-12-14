@@ -9,11 +9,21 @@ namespace JobPilot.Api.Data;
 /// <summary>
 /// EF Core's view of the database. Global query filters make every query see only the signed-in user's rows,
 /// so a controller can never return another person's data by forgetting a WHERE clause.
+/// The same model works on SQLite and PostgreSQL; see <see cref="DatabaseSetup"/> for how one is picked.
 /// </summary>
-public class JobPilotDbContext(DbContextOptions<JobPilotDbContext> options, ICurrentUser? currentUser = null) : DbContext(options)
+public class JobPilotDbContext : DbContext
 {
+    private readonly ICurrentUser? _currentUser;
+
+    public JobPilotDbContext(DbContextOptions<JobPilotDbContext> options, ICurrentUser? currentUser = null) : base(options) =>
+        _currentUser = currentUser;
+
+    /// <summary>For <see cref="PostgresJobPilotDbContext"/>, which only exists to keep its own set of migrations.</summary>
+    protected JobPilotDbContext(DbContextOptions options, ICurrentUser? currentUser) : base(options) =>
+        _currentUser = currentUser;
+
     // EF Core reads this property every time a query runs, so each request is filtered by its own user.
-    private int? CurrentUserId => currentUser?.UserId;
+    private int? CurrentUserId => _currentUser?.UserId;
 
     public DbSet<User> Users => Set<User>();
     public DbSet<CoverLetter> CoverLetters => Set<CoverLetter>();
@@ -22,6 +32,18 @@ public class JobPilotDbContext(DbContextOptions<JobPilotDbContext> options, ICur
     public DbSet<FollowUp> FollowUps => Set<FollowUp>();
     public DbSet<Resume> Resumes => Set<Resume>();
     public DbSet<MatchResult> MatchResults => Set<MatchResult>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    public DbSet<PasswordResetToken> PasswordResetTokens => Set<PasswordResetToken>();
+    public DbSet<AiCacheEntry> AiCache => Set<AiCacheEntry>();
+    public DbSet<AiUsage> AiUsage => Set<AiUsage>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder c)
+    {
+        // Every date in JobPilot is UTC. Saying so explicitly keeps PostgreSQL ("timestamp with time zone")
+        // happy, and makes dates read back from SQLite come out as UTC too.
+        c.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+        c.Properties<DateTime?>().HaveConversion<UtcDateTimeConverter>();
+    }
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -30,6 +52,33 @@ public class JobPilotDbContext(DbContextOptions<JobPilotDbContext> options, ICur
             e.Property(u => u.Email).HasMaxLength(256);
             e.Property(u => u.DisplayName).HasMaxLength(100);
             e.HasIndex(u => u.Email).IsUnique();
+        });
+
+        b.Entity<RefreshToken>(e =>
+        {
+            e.Property(t => t.TokenHash).HasMaxLength(64);
+            e.HasIndex(t => t.TokenHash).IsUnique();
+            e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<PasswordResetToken>(e =>
+        {
+            e.Property(t => t.TokenHash).HasMaxLength(64);
+            e.HasIndex(t => t.TokenHash).IsUnique();
+            e.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<AiCacheEntry>(e =>
+        {
+            e.Property(c => c.Key).HasMaxLength(64);
+            e.Property(c => c.Kind).HasMaxLength(40);
+            e.HasIndex(c => c.Key).IsUnique();
+        });
+
+        b.Entity<AiUsage>(e =>
+        {
+            e.HasIndex(u => new { u.UserId, u.Day }).IsUnique();
+            e.HasOne(u => u.User).WithMany().HasForeignKey(u => u.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<JobApplication>(e =>
@@ -88,6 +137,10 @@ public class JobPilotDbContext(DbContextOptions<JobPilotDbContext> options, ICur
     private static Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<List<string>, string> JsonListConverter() =>
         new(v => JsonSerializer.Serialize(v, (JsonSerializerOptions?)null),
             v => JsonSerializer.Deserialize<List<string>>(v, (JsonSerializerOptions?)null) ?? new List<string>());
+
+    private class UtcDateTimeConverter() : Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<DateTime, DateTime>(
+        v => v.Kind == DateTimeKind.Utc ? v : v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : DateTime.SpecifyKind(v, DateTimeKind.Utc),
+        v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
 
     private static ValueComparer<List<string>> ListComparer() =>
         new((a, b) => a!.SequenceEqual(b!), v => v.Aggregate(0, (h, s) => HashCode.Combine(h, s.GetHashCode())), v => v.ToList());

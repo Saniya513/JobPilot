@@ -8,7 +8,7 @@ Content-Type: application/json
 
 { "email": "me@example.com", "password": "Password123", "displayName": "Saniya" }
 
-### 2. Sign in. Every request below uses this token.
+### 2. Sign in. Every request below uses this token (it lasts 15 minutes; sign in again or use the refresh request at the end).
 # @name login
 POST {{host}}/api/auth/login
 Content-Type: application/json
@@ -85,3 +85,25 @@ Authorization: Bearer {{token}}
 ### Pipeline stats
 GET {{host}}/api/stats
 Authorization: Bearer {{token}}
+
+### AI calls used today
+GET {{host}}/api/ai/usage
+Authorization: Bearer {{token}}
+
+### Get a new access token with the refresh token from sign in (each refresh token works once)
+POST {{host}}/api/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{login.response.body.refreshToken}}" }
+
+### Forgot password: without Email:Host set, the reset link is printed in the app's console
+POST {{host}}/api/auth/forgot-password
+Content-Type: application/json
+
+{ "email": "me@example.com" }
+
+### Reset password with the token from the link (the part after #reset-password=)
+POST {{host}}/api/auth/reset-password
+Content-Type: application/json
+
+{ "token": "paste-token-here", "newPassword": "NewPassword123" }

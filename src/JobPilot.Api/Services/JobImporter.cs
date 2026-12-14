@@ -11,9 +11,15 @@ public record ImportedJob(string? Company, string? Position, string? Location, s
 
 public class JobImportException(string message) : Exception(message);
 
-/// <summary>Downloads a job posting page and reads the job details out of it.</summary>
-public class JobImporter(HttpClient http, ILogger<JobImporter> logger)
+/// <summary>
+/// Downloads a job posting page and reads the job details out of it: first from structured data (JSON-LD),
+/// and if the page has none, by asking Claude to read the page's text (when an API key is set), else from meta tags.
+/// </summary>
+public class JobImporter(HttpClient http, ILogger<JobImporter> logger, IJobPageExtractor extractor)
 {
+    /// <summary>Enough for any real job description, while keeping the Claude call small.</summary>
+    private const int MaxPageTextChars = 30_000;
+
     public const string HttpClientName = "job-import";
     private const int MaxBytes = 3 * 1024 * 1024;
 
@@ -46,7 +52,18 @@ public class JobImporter(HttpClient http, ILogger<JobImporter> logger)
             throw new JobImportException("The page took too long to answer.");
         }
 
-        return JobPostingParser.Parse(html, uri.ToString());
+        var job = JobPostingParser.Parse(html, uri.ToString());
+        if (job.Source == "json-ld") return job;
+
+        // No structured data: meta tags usually give only a title, so let Claude read the page itself.
+        var text = JobPostingParser.PageText(html);
+        if (text.Length < 200) return job;
+        if (text.Length > MaxPageTextChars) text = text[..MaxPageTextChars];
+        var ai = await extractor.ExtractAsync(text, uri.ToString(), ct);
+        if (ai is null) return job;
+
+        return new ImportedJob(ai.Company ?? job.Company, ai.Position ?? job.Position, ai.Location ?? job.Location,
+            ai.JobDescription ?? job.JobDescription, ai.SalaryMin, ai.SalaryMax, job.JobUrl, "claude");
     }
 
     /// <summary>
@@ -206,6 +223,14 @@ public static partial class JobPostingParser
     {
         var m = Regex.Match(tag, $@"\b{attr}\s*=\s*(?:""([^""]*)""|'([^']*)')", RegexOptions.IgnoreCase);
         return !m.Success ? null : m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+    }
+
+    /// <summary>The visible text of a whole page: scripts, styles and other non-content parts removed.</summary>
+    public static string PageText(string html)
+    {
+        var body = Regex.Replace(html, @"<(script|style|noscript|svg|template|head)\b.*?</\1\s*>", " ", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        body = Regex.Replace(body, @"<!--.*?-->", " ", RegexOptions.Singleline);
+        return HtmlToText(body) ?? "";
     }
 
     /// <summary>Turns HTML description into readable plain text with line breaks and bullets.</summary>
