@@ -27,19 +27,24 @@ public class JwtOptions
     public string Key { get; set; } = "";
     public string Issuer { get; set; } = "JobPilot";
     public string Audience { get; set; } = "JobPilot";
-    public int ExpiresHours { get; set; } = 24 * 7;
+
+    /// <summary>How long an access token (the JWT sent on every request) works. Short, so a stolen one is soon useless.</summary>
+    public int AccessTokenMinutes { get; set; } = 15;
+
+    /// <summary>How long a refresh token works if it isn't used. Each use replaces it with a new one.</summary>
+    public int RefreshTokenDays { get; set; } = 30;
 
     public SymmetricSecurityKey SigningKey() => new(Encoding.UTF8.GetBytes(Key));
 }
 
-/// <summary>Creates the signed JWT a user gets after registering or logging in.</summary>
+/// <summary>Creates the short-lived signed JWT (access token) a user gets after registering, logging in or refreshing.</summary>
 public class TokenService(JwtOptions options)
 {
     public (string Token, DateTime ExpiresAt) Create(User user)
     {
         // Real time on purpose: the JWT middleware checks expiry against the real clock.
         var now = DateTime.UtcNow;
-        var expires = now.AddHours(options.ExpiresHours);
+        var expires = now.AddMinutes(options.AccessTokenMinutes);
         var token = new JwtSecurityToken(
             issuer: options.Issuer,
             audience: options.Audience,
