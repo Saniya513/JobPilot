@@ -47,4 +47,33 @@ public class KeywordMatcherTests
         var result = KeywordResumeMatcher.Analyze("Forklift certified warehouse associate", "Warehouse associate, forklift certified");
         Assert.Equal(100, result.Score);
     }
+
+    [Fact]
+    public void Recognises_general_skills_and_their_variations()
+    {
+        var skills = SkillCatalog.Extract(
+            "Quality Assurance and Testing. Cloud computing. Test Driven Development. Applications Integration. " +
+            "Applies version controls. Troubleshooting. System Development Lifecycle. Analytical and problem solving skills. " +
+            "Collaboration & team skills. Translates user needs into technical specifications.");
+        foreach (var expected in new[] { "Testing & QA", "Cloud Computing", "Test-Driven Development", "Application Integration",
+                     "Version Control", "Troubleshooting", "Software Development Lifecycle", "Problem Solving", "Teamwork", "Requirements Analysis" })
+            Assert.Contains(expected, skills);
+    }
+
+    [Fact]
+    public void Tools_count_for_the_general_skill()
+    {
+        var result = KeywordResumeMatcher.Analyze("Used Git, xUnit tests and Azure", "Version control, testing and cloud experience");
+        Assert.Equal(100, result.Score);
+    }
+
+    [Fact]
+    public void Says_when_a_score_rests_on_few_skills()
+    {
+        var thin = KeywordResumeMatcher.Analyze("Good communication", "Communication and microservices");
+        Assert.Contains("rough guide", thin.Summary);
+
+        var full = KeywordResumeMatcher.Analyze("C#", "C#, SQL, Git, Docker, Azure and React");
+        Assert.DoesNotContain("rough guide", full.Summary);
+    }
 }
