@@ -1,0 +1,121 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using JobPilot.Api.Dtos;
+using JobPilot.Api.Services;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace JobPilot.Tests;
+
+/// <summary>Stands in for a local Ollama server: records each request and answers with <see cref="Reply"/>.</summary>
+public class FakeOllamaHandler : HttpMessageHandler
+{
+    public List<JsonNode> Requests { get; } = new();
+    public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+    public string Reply { get; set; } = "";
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        var sent = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
+        lock (Requests) Requests.Add(sent);
+        if (Status != HttpStatusCode.OK) return new HttpResponseMessage(Status) { Content = new StringContent("model not found") };
+        var body = JsonSerializer.Serialize(new { model = "qwen2.5:7b", message = new { role = "assistant", content = Reply }, done = true });
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+    }
+}
+
+public class OllamaFactory : JobPilotFactory
+{
+    public FakeOllamaHandler Ollama { get; } = new();
+
+    protected override void ConfigureSettings(IWebHostBuilder builder) => builder.UseSetting("Ollama:BaseUrl", "http://ollama.test:11434");
+
+    protected override void ConfigureTestServices(IServiceCollection services)
+    {
+        services.RemoveAll<IResumeMatcher>();
+        services.AddScoped<IResumeMatcher, OllamaResumeMatcher>();
+        services.RemoveAll<ICoverLetterWriter>();
+        services.AddScoped<ICoverLetterWriter, OllamaCoverLetterWriter>();
+        services.AddHttpClient<OllamaClient>().ConfigurePrimaryHttpMessageHandler(() => Ollama);
+    }
+}
+
+public class OllamaTests(OllamaFactory factory) : IClassFixture<OllamaFactory>
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+
+    private async Task<(HttpClient Http, int AppId, int ResumeId)> Setup(string description, string resume)
+    {
+        var http = await factory.CreateSignedInClient();
+        var app = (await (await http.PostAsJsonAsync("/api/applications",
+            new CreateApplicationRequest("Maple Tech", "Junior .NET Developer", null, null, description, null, null, null, null, null), Json))
+            .Content.ReadFromJsonAsync<ApplicationDetail>(Json))!;
+        var r = (await (await http.PostAsJsonAsync("/api/resumes", new CreateResumeRequest("Resume", resume), Json))
+            .Content.ReadFromJsonAsync<ResumeDto>(Json))!;
+        return (http, app.Id, r.Id);
+    }
+
+    [Fact]
+    public async Task Matching_uses_the_local_model_and_sends_a_schema()
+    {
+        factory.Ollama.Status = HttpStatusCode.OK;
+        factory.Ollama.Reply = """{"score":72,"matchedSkills":["C#","SQL"],"missingSkills":["Azure"],"suggestions":["Add an Azure project if you have one."],"summary":"Good fit. Azure is missing."}""";
+        var (http, appId, resumeId) = await Setup("C#, SQL and Azure, unique posting 1", "C# and SQL projects");
+
+        var match = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json))
+            .Content.ReadFromJsonAsync<MatchResultDto>(Json))!;
+
+        Assert.Equal("ollama", match.Provider);
+        Assert.Equal(72, match.Score);
+        Assert.Equal(new[] { "Azure" }, match.MissingSkills);
+        JsonNode sent;
+        lock (factory.Ollama.Requests) sent = factory.Ollama.Requests.Last();
+        Assert.Equal("qwen2.5:7b", sent["model"]!.GetValue<string>());
+        Assert.False(sent["stream"]!.GetValue<bool>());
+        Assert.Equal("object", sent["format"]!["type"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "")]
+    [InlineData(HttpStatusCode.OK, "not json at all")]
+    [InlineData(HttpStatusCode.OK, """{"score":50,"matchedSkills":[],"missingSkills":[],"suggestions":[],"summary":""}""")]
+    public async Task Matching_falls_back_to_keywords_when_the_model_fails(HttpStatusCode status, string reply)
+    {
+        factory.Ollama.Status = status;
+        factory.Ollama.Reply = reply;
+        var (http, appId, resumeId) = await Setup($"C# and SQL {Guid.NewGuid()}", "C# developer");
+
+        var match = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json))
+            .Content.ReadFromJsonAsync<MatchResultDto>(Json))!;
+        Assert.Equal("keyword", match.Provider);
+    }
+
+    [Fact]
+    public async Task Cover_letters_come_from_the_local_model_without_markdown()
+    {
+        factory.Ollama.Status = HttpStatusCode.OK;
+        factory.Ollama.Reply = "**Dear Maple Tech Hiring Team,**\n\n" + string.Concat(Enumerable.Repeat("I built a REST API in C# for my Money Transfer project. ", 6)) + "\n\nSincerely,\nSaniya";
+        var (http, appId, resumeId) = await Setup("C# APIs", "Money Transfer project: REST API in C#");
+
+        var letter = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/cover-letter", new CoverLetterRequest(resumeId, null, "Saniya"), Json))
+            .Content.ReadFromJsonAsync<CoverLetterDto>(Json))!;
+        Assert.Equal("ollama", letter.Provider);
+        Assert.StartsWith("Dear Maple Tech Hiring Team,", letter.Text);
+        Assert.DoesNotContain("**", letter.Text);
+    }
+
+    [Fact]
+    public async Task Cover_letters_fall_back_to_the_template_when_Ollama_is_not_running()
+    {
+        factory.Ollama.Status = HttpStatusCode.ServiceUnavailable;
+        var (http, appId, resumeId) = await Setup("C# APIs", "Built a REST API in C# and ASP.NET Core");
+
+        var letter = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/cover-letter", new CoverLetterRequest(resumeId, null, "Saniya"), Json))
+            .Content.ReadFromJsonAsync<CoverLetterDto>(Json))!;
+        Assert.Equal("template", letter.Provider);
+    }
+}

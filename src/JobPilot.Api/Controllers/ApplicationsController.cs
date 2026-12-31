@@ -11,7 +11,7 @@ namespace JobPilot.Api.Controllers;
 [ApiController]
 [Authorize]
 [Route("api/applications")]
-public class ApplicationsController(JobPilotDbContext db, ICurrentUser currentUser, TimeProvider clock) : ControllerBase
+public class ApplicationsController(JobPilotDbContext db, ICurrentUser currentUser, TimeProvider clock, UserToday today) : ControllerBase
 {
     /// <summary>List applications, optionally filtered by stage or a search term.</summary>
     [HttpGet]
@@ -169,8 +169,9 @@ public class ApplicationsController(JobPilotDbContext db, ICurrentUser currentUs
             or ApplicationStatus.Offer or ApplicationStatus.Accepted or ApplicationStatus.Rejected).Sum(c => c.Count);
 
         var open = db.FollowUps.Where(f => !f.IsCompleted);
-        var overdue = await open.CountAsync(f => f.DueAt < now);
-        var upcoming = await open.CountAsync(f => f.DueAt >= now && f.DueAt <= now.AddDays(7));
+        var day = today.Date;
+        var overdue = await open.CountAsync(f => f.DueAt < day);
+        var upcoming = await open.CountAsync(f => f.DueAt >= day && f.DueAt < day.AddDays(8));
 
         return new PipelineStats(counts.Sum(c => c.Count), byStatus, sent == 0 ? 0 : Math.Round((double)responded / sent, 3), overdue, upcoming);
     }
@@ -181,6 +182,6 @@ public class ApplicationsController(JobPilotDbContext db, ICurrentUser currentUs
         return new ApplicationDetail(a.Id, a.Company, a.Position, a.Location, a.JobUrl, a.JobDescription,
             a.SalaryMin, a.SalaryMax, a.Status, a.AppliedOn, a.Notes, a.CreatedAt, a.UpdatedAt,
             a.StageHistory.OrderBy(s => s.ChangedAt).ThenBy(s => s.Id).Select(StageEventDto.From).ToList(),
-            a.FollowUps.OrderBy(f => f.DueAt).Select(f => FollowUpDto.From(f, now)).ToList());
+            a.FollowUps.OrderBy(f => f.DueAt).Select(f => FollowUpDto.From(f, today.Date)).ToList());
     }
 }

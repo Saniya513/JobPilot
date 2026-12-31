@@ -35,6 +35,37 @@ public class JobPostingParserTests
         Assert.Equal("Build APIs in C#.\n\n• ASP.NET Core\n• SQL", job.JobDescription);
     }
 
+    [Theory]
+    [InlineData("BMOPLACE", "Our team in Toronto builds payment APIs.", "ON")]
+    [InlineData("TORONTO", "Our team in Toronto builds payment APIs.", "Toronto, ON")]
+    [InlineData("Mississauga", "Hybrid role.", "Mississauga, ON")]
+    public void Office_codes_are_not_shown_as_the_city(string locality, string description, string expected)
+    {
+        var html = """<script type="application/ld+json">{"@type":"JobPosting","title":"Dev","hiringOrganization":"BMO","description":"DESC","""
+            + """ "jobLocation":{"@type":"Place","address":{"addressLocality":"CITY","addressRegion":"ON","addressCountry":"CA"}}}</script>""";
+        html = html.Replace("DESC", description).Replace("CITY", locality);
+        var job = JobPostingParser.Parse(html, "https://x.example/");
+        Assert.Equal(expected, job.Location);
+    }
+
+    [Theory]
+    [InlineData("https://jobs.dayforcehcm.com/en-US/gnghcm/CANDIDATEPORTAL/jobs/123", "Job Details", null, null)]
+    [InlineData("08763 Citi Canada Technology Services ULC", "Junior (Java) Developer", "Citi Canada Technology Services ULC", "Junior (Java) Developer")]
+    [InlineData("jobs.example.com/careers/42", "Careers", null, null)]
+    [InlineData("Booking.com", "Software Engineer", "Booking.com", "Software Engineer")]
+    [InlineData("3M Canada", "Data Analyst", "3M Canada", "Data Analyst")]
+    [InlineData("Serco NA", "Junior Application Developer-Hybrid-Toronto in Toronto, Ontario, CA, M2N 7E6", "Serco NA", "Junior Application Developer-Hybrid-Toronto")]
+    [InlineData("Acme", "Developer in Waterloo, ON", "Acme", "Developer")]
+    [InlineData("Acme", "Software Engineer in Test", "Acme", "Software Engineer in Test")]
+    [InlineData("Acme", "Specialist in Payments, Risk and Fraud", "Acme", "Specialist in Payments, Risk and Fraud")]
+    public void Values_that_are_not_a_company_or_role_are_left_empty(string company, string position, string? expectedCompany, string? expectedPosition)
+    {
+        var job = JobPostingParser.Tidy(new ImportedJob(company, position, "Etobicoke,ON", null, null, null, "https://x.example/", "meta"));
+        Assert.Equal(expectedCompany, job.Company);
+        Assert.Equal(expectedPosition, job.Position);
+        Assert.Equal("Etobicoke, ON", job.Location);
+    }
+
     [Fact]
     public void Remote_jobs_say_Remote()
     {

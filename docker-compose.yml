@@ -1,0 +1,28 @@
+# Start with:  docker compose up --build
+# Then open http://localhost:8080
+services:
+  jobpilot:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Signs sign-in tokens. Keep the same value between restarts or everyone is signed out.
+      Jwt__Key: ${JWT_KEY:-local-only-key-change-me-0123456789abcdef}
+      # Free local AI through Ollama. Leave empty to use the keyword matcher and template letters.
+      Ollama__BaseUrl: ${OLLAMA_BASE_URL:-}
+      Ollama__Model: ${OLLAMA_MODEL:-qwen2.5:7b}
+      Ollama__TimeoutSeconds: ${OLLAMA_TIMEOUT_SECONDS:-300}
+      # Optional. When set, Claude is used instead of Ollama.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "8080:8080"
+    volumes:
+      - jobpilot-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"  # lets the app reach Ollama on your computer
+
+volumes:
+  # A fixed name, so this is the same volume "docker run -v jobpilot-data:/data" used and your data carries over.
+  jobpilot-data:
+    name: jobpilot-data

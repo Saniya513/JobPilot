@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text;
 using Anthropic;
 using Anthropic.Models.Messages;
@@ -15,10 +16,11 @@ public interface ICoverLetterWriter
 public record CoverLetterInput(string Company, string Position, string JobDescription, string ResumeText, string? Tone, string? ApplicantName);
 
 /// <summary>
-/// Offline writer: fills a short template with the skills the resume and posting have in common.
-/// Used when no API key is set, and as the fallback when the Claude call fails.
+/// Offline writer: a short letter built from the skills the resume and posting share, plus the resume's own lines
+/// that show those skills. It never adds anything the resume doesn't say. Used when no AI is set up, and as the
+/// fallback when an AI call fails.
 /// </summary>
-public class TemplateCoverLetterWriter : ICoverLetterWriter
+public partial class TemplateCoverLetterWriter : ICoverLetterWriter
 {
     public const string ProviderName = "template";
 
@@ -28,23 +30,37 @@ public class TemplateCoverLetterWriter : ICoverLetterWriter
     {
         var match = KeywordResumeMatcher.Analyze(input.ResumeText, input.JobDescription);
         var skills = match.MatchedSkills.Take(4).ToList();
+        var evidence = EvidenceLines(input.ResumeText, skills.Count > 0 ? skills : null, 3);
+        var friendly = input.Tone?.Equals("friendly", StringComparison.OrdinalIgnoreCase) == true;
+        var concise = input.Tone?.Equals("concise", StringComparison.OrdinalIgnoreCase) == true;
+
         var sb = new StringBuilder();
         sb.AppendLine($"Dear {input.Company} Hiring Team,");
         sb.AppendLine();
-        sb.AppendLine($"I am writing to apply for the {input.Position} position at {input.Company}.");
+        sb.AppendLine(friendly
+            ? $"I was excited to see the {input.Position} position at {input.Company}, and I'd like to apply."
+            : $"I am writing to apply for the {input.Position} position at {input.Company}.");
+
         if (skills.Count > 0)
         {
+            var phrases = skills.Select(SkillCatalog.Phrase).ToList();
             sb.AppendLine();
-            sb.AppendLine($"The role calls for {JoinList(skills)}, and these are skills I have used in my own work. " +
-                          "My resume gives the details of the projects where I applied them.");
+            sb.AppendLine(skills.Count == 1
+                ? $"The posting asks for {phrases[0]}, which is something I have practised in my own work."
+                : $"The posting asks for {JoinList(phrases)}, and I have practised each of these in my own work.");
         }
-        sb.AppendLine();
-        sb.AppendLine(input.Tone?.ToLowerInvariant() switch
+
+        if (evidence.Count > 0 && !concise)
         {
-            "friendly" => $"I'd love the chance to bring that experience to {input.Company} and learn from your team.",
-            "concise" => $"I would welcome the chance to contribute at {input.Company}.",
-            _ => $"I would welcome the opportunity to contribute these skills at {input.Company} and to grow with your team.",
-        });
+            sb.AppendLine();
+            sb.AppendLine(evidence.Count == 1 ? "One example from my resume:" : "A few examples from my resume:");
+            foreach (var line in evidence) sb.AppendLine($"• {line}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine(friendly
+            ? $"I'd love the chance to bring that experience to {input.Company} and learn from your team."
+            : $"I would welcome the opportunity to bring this experience to {input.Company} and to grow with your team.");
         sb.AppendLine();
         sb.AppendLine("Thank you for your time and consideration. I look forward to hearing from you.");
         sb.AppendLine();
@@ -53,12 +69,53 @@ public class TemplateCoverLetterWriter : ICoverLetterWriter
         return new CoverLetterDraft(sb.ToString(), ProviderName);
     }
 
+    /// <summary>
+    /// Lines from the resume that read like work done (a bullet or a sentence of a reasonable length), preferring the
+    /// ones that mention the given skills. Returned word for word, in resume order.
+    /// </summary>
+    public static List<string> EvidenceLines(string resume, List<string>? skills, int max)
+    {
+        var candidates = resume.Split('\n')
+            .Select(l => BulletRegex().Replace(l, "").Trim().TrimEnd('.', ';', ','))
+            .Select((text, index) => (text, index))
+            .Where(c => c.text.Length is >= 30 and <= 220 && c.text.Count(char.IsLetter) > c.text.Length / 2
+                        && !c.text.Contains('@') && !c.text.Contains("http", StringComparison.OrdinalIgnoreCase)
+                        && c.text.Contains(' ') && !c.text.EndsWith(':') && !IsList(c.text))
+            .ToList();
+
+        IEnumerable<(string text, int index)> picked;
+        if (skills is { Count: > 0 })
+        {
+            picked = candidates
+                .Select(c => (c, hits: SkillCatalog.ExtractWithImplied(c.text).Count(skills.Contains)))
+                .Where(x => x.hits > 0)
+                .OrderByDescending(x => x.hits).ThenBy(x => x.c.index)
+                .Take(max).Select(x => x.c);
+        }
+        else picked = candidates.Where(c => ActionVerbRegex().IsMatch(c.text)).Take(max);
+
+        return picked.OrderBy(c => c.index).Select(c => c.text + ".").ToList();
+    }
+
+    // "C#, Java, Python, SQL, Git" is a skills list, not an example of work.
+    private static bool IsList(string line)
+    {
+        var parts = line.Split(',', '|', '·');
+        return parts.Length >= 4 && parts.Average(p => p.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length) <= 2.5;
+    }
+
     private static string JoinList(List<string> items) => items.Count switch
     {
         1 => items[0],
         2 => $"{items[0]} and {items[1]}",
-        _ => string.Join(", ", items.Take(items.Count - 1)) + ", and " + items[^1],
+        _ => string.Join(", ", items.Take(items.Count - 1)) + " and " + items[^1],
     };
+
+    [GeneratedRegex(@"^\s*(?:[-*•·▪◦‣]|\d+[.)])\s*")]
+    private static partial Regex BulletRegex();
+
+    [GeneratedRegex(@"^(?:Built|Developed|Designed|Created|Wrote|Implemented|Led|Worked|Improved|Automated|Tested|Deployed|Maintained|Added|Used|Helped|Managed|Integrated|Migrated|Reduced|Delivered|Supported|Collaborated|Analy[sz]ed|Debugged)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ActionVerbRegex();
 }
 
 /// <summary>Asks Claude to write a tailored cover letter grounded only in what the resume shows.</summary>

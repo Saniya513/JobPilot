@@ -10,6 +10,9 @@ public partial class KeywordResumeMatcher : IResumeMatcher
 {
     public const string ProviderName = "keyword";
 
+    /// <summary>Below this many recognised skills a percentage says little, so the summary says so.</summary>
+    public const int FewSkills = 5;
+
     private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
     {
         "the","and","for","with","you","your","our","are","will","have","has","this","that","from","into","about",
@@ -54,6 +57,8 @@ public partial class KeywordResumeMatcher : IResumeMatcher
         var summary = wanted.Count > 0
             ? $"Your resume mentions {matched.Count} of the {wanted.Count} skills this posting names."
             : "The posting names no skills from the catalog, so this score is based on shared words.";
+        if (wanted.Count is > 0 and < FewSkills)
+            summary += $" That's only {wanted.Count} skill{(wanted.Count == 1 ? "" : "s")}, so treat the score as a rough guide and read the posting yourself.";
 
         return new MatchAnalysis(score, matched, missing, suggestions, summary, ProviderName);
     }

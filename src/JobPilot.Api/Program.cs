@@ -87,8 +87,10 @@ builder.Services.AddHealthChecks();
 // SQLite by default; PostgreSQL when Database:Provider is "Postgres".
 builder.Services.AddJobPilotDatabase(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<UserToday>();
 
-// AI: use Claude when an API key is configured, otherwise offline fallbacks (keyword matcher, template letters).
+// AI: Claude when an API key is set, else a local Ollama model when Ollama:BaseUrl is set,
+// else offline fallbacks (keyword matcher, template letters).
 var matching = builder.Configuration.GetSection(MatchingOptions.Section).Get<MatchingOptions>() ?? new MatchingOptions();
 builder.Services.AddSingleton(matching);
 builder.Services.AddSingleton(builder.Configuration.GetSection(AiOptions.Section).Get<AiOptions>() ?? new AiOptions());
@@ -105,6 +107,19 @@ if (!string.IsNullOrWhiteSpace(apiKey))
     builder.Services.AddScoped<IResumeMatcher, BudgetedResumeMatcher>();
     builder.Services.AddScoped<ICoverLetterWriter, BudgetedCoverLetterWriter>();
     builder.Services.AddScoped<IJobPageExtractor, BudgetedJobPageExtractor>();
+}
+else if (builder.Configuration.GetSection(OllamaOptions.Section).Get<OllamaOptions>() is { Enabled: true } ollama)
+{
+    // No Claude key but a local Ollama model: free matching and cover letters, with the offline ones as backup.
+    builder.Services.AddSingleton(ollama);
+    builder.Services.AddHttpClient<OllamaClient>(c =>
+    {
+        c.BaseAddress = new Uri(ollama.BaseUrl.TrimEnd('/') + "/");
+        c.Timeout = TimeSpan.FromSeconds(Math.Max(10, ollama.TimeoutSeconds));
+    });
+    builder.Services.AddScoped<IResumeMatcher, OllamaResumeMatcher>();
+    builder.Services.AddScoped<ICoverLetterWriter, OllamaCoverLetterWriter>();
+    builder.Services.AddScoped<IJobPageExtractor, NoJobPageExtractor>();
 }
 else
 {

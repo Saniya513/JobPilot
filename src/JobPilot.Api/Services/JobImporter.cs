@@ -53,17 +53,23 @@ public class JobImporter(HttpClient http, ILogger<JobImporter> logger, IJobPageE
         }
 
         var job = JobPostingParser.Parse(html, uri.ToString());
-        if (job.Source == "json-ld") return job;
+        if (job.Source == "json-ld" && job.Company is not null && job.Position is not null) return job;
 
-        // No structured data: meta tags usually give only a title, so let Claude read the page itself.
+        // No usable structured data (meta tags usually give only a title), so let Claude read the page itself.
         var text = JobPostingParser.PageText(html);
         if (text.Length < 200) return job;
         if (text.Length > MaxPageTextChars) text = text[..MaxPageTextChars];
         var ai = await extractor.ExtractAsync(text, uri.ToString(), ct);
         if (ai is null) return job;
 
-        return new ImportedJob(ai.Company ?? job.Company, ai.Position ?? job.Position, ai.Location ?? job.Location,
-            ai.JobDescription ?? job.JobDescription, ai.SalaryMin, ai.SalaryMax, job.JobUrl, "claude");
+        var fromClaude = JobPostingParser.Tidy(new ImportedJob(ai.Company, ai.Position, ai.Location, ai.JobDescription,
+            ai.SalaryMin, ai.SalaryMax, job.JobUrl, "claude"));
+        return fromClaude with
+        {
+            Company = fromClaude.Company ?? job.Company, Position = fromClaude.Position ?? job.Position, Location = fromClaude.Location ?? job.Location,
+            JobDescription = fromClaude.JobDescription ?? job.JobDescription,
+            SalaryMin = fromClaude.SalaryMin ?? job.SalaryMin, SalaryMax = fromClaude.SalaryMax ?? job.SalaryMax,
+        };
     }
 
     /// <summary>
@@ -112,7 +118,56 @@ public class JobImporter(HttpClient http, ILogger<JobImporter> logger, IJobPageE
 /// </summary>
 public static partial class JobPostingParser
 {
-    public static ImportedJob Parse(string html, string url)
+    public static ImportedJob Parse(string html, string url) => Tidy(ParseRaw(html, url));
+
+    /// <summary>
+    /// Clears values that aren't a real company or role, so the form leaves the field empty for the person to fill in.
+    /// Seen on real sites: the page URL as the company, "Job Details" as the title, and an internal code in front of
+    /// the company name ("08763 Citi Canada Technology Services ULC").
+    /// </summary>
+    public static ImportedJob Tidy(ImportedJob job)
+    {
+        var company = Clean(job.Company);
+        if (company is not null)
+        {
+            company = LeadingCodeRegex().Replace(company, "");
+            if (LooksLikeUrl(company)) company = null;
+        }
+        var position = Clean(job.Position);
+        if (position is not null)
+        {
+            var place = TrailingPlaceRegex().Match(position);
+            if (place.Success && IsPlace(place.Groups[1].Value)) position = position[..place.Index].TrimEnd(' ', '-', ',');
+        }
+        if (position is not null && (LooksLikeUrl(position) || GenericTitles.Contains(position.TrimEnd('.', ':')))) position = null;
+        var location = Clean(job.Location);
+        if (location is not null) location = Regex.Replace(location, @"\s*,\s*", ", ");
+        return job with { Company = company, Position = position, Location = location };
+    }
+
+    // Some sites append the location to the title: "Junior Developer in Toronto, Ontario, CA, M2N 7E6".
+    // The tail is cut only when it has a postal code, a province or state, or a country, so "Engineer in Test" stays whole.
+    private static bool IsPlace(string tail) =>
+        PostalCodeRegex().IsMatch(tail)
+        || tail.Split(',').Skip(1).Select(p => p.Trim()).Any(p => Regions.Contains(p));
+
+    private static readonly HashSet<string> Regions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CA", "Canada", "US", "USA", "United States", "ON", "Ontario", "QC", "Quebec", "Québec", "BC", "British Columbia",
+        "AB", "Alberta", "MB", "Manitoba", "SK", "Saskatchewan", "NS", "Nova Scotia", "NB", "New Brunswick",
+        "NL", "Newfoundland and Labrador", "PE", "Prince Edward Island", "YT", "Yukon", "NT", "Northwest Territories", "NU", "Nunavut",
+    };
+
+    private static bool LooksLikeUrl(string s) =>
+        s.Contains("://") || s.StartsWith("www.", StringComparison.OrdinalIgnoreCase) || DomainRegex().IsMatch(s);
+
+    private static readonly HashSet<string> GenericTitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Job Details", "Job Detail", "Job Description", "Job Posting", "Job", "Jobs", "Careers", "Career Opportunities",
+        "Job Opportunities", "Current Openings", "Apply", "Apply Now", "Search Jobs", "Job Search", "Home", "Candidate Portal",
+    };
+
+    private static ImportedJob ParseRaw(string html, string url)
     {
         foreach (Match m in JsonLdRegex().Matches(html))
         {
@@ -155,7 +210,8 @@ public static partial class JobPostingParser
     private static ImportedJob FromJsonLd(JsonElement p, string url)
     {
         var company = Str(p, "hiringOrganization", "name") ?? Str(p, "hiringOrganization");
-        var location = Location(p);
+        var description = HtmlToText(Str(p, "description"));
+        var location = Location(p, description);
         decimal? min = null, max = null;
         if (p.TryGetProperty("baseSalary", out var salary) && salary.ValueKind == JsonValueKind.Object
             && salary.TryGetProperty("value", out var value))
@@ -168,10 +224,10 @@ public static partial class JobPostingParser
             else if (TryNum(value, out var single)) min = max = single;
         }
 
-        return new ImportedJob(Clean(company), Clean(Str(p, "title")), location, HtmlToText(Str(p, "description")), min, max, url, "json-ld");
+        return new ImportedJob(Clean(company), Clean(Str(p, "title")), location, description, min, max, url, "json-ld");
     }
 
-    private static string? Location(JsonElement p)
+    private static string? Location(JsonElement p, string? description)
     {
         if (p.TryGetProperty("jobLocationType", out var lt) && lt.ToString().Contains("TELECOMMUTE", StringComparison.OrdinalIgnoreCase))
             return "Remote";
@@ -179,9 +235,20 @@ public static partial class JobPostingParser
         if (loc.ValueKind == JsonValueKind.Array) loc = loc.EnumerateArray().FirstOrDefault();
         if (loc.ValueKind != JsonValueKind.Object || !loc.TryGetProperty("address", out var addr)) return null;
         if (addr.ValueKind == JsonValueKind.String) return Clean(addr.GetString());
-        var parts = new[] { Str(addr, "addressLocality"), Str(addr, "addressRegion") }.Where(s => !string.IsNullOrWhiteSpace(s));
+        var parts = new[] { City(Str(addr, "addressLocality"), description), Str(addr, "addressRegion") }.Where(s => !string.IsNullOrWhiteSpace(s));
         var text = string.Join(", ", parts);
         return text.Length > 0 ? text : Clean(Str(addr, "addressCountry"));
+    }
+
+    // Some career sites (Workday, for one) put an internal office code like "BMOPLACE" in addressLocality.
+    // An all-caps single word is kept only when the description also uses it as a word (so "TORONTO" becomes "Toronto").
+    private static string? City(string? locality, string? description)
+    {
+        locality = Clean(locality);
+        if (locality is null || !OfficeCodeRegex().IsMatch(locality)) return locality;
+        var asWord = new Regex($@"\b{Regex.Escape(locality)}\b", RegexOptions.IgnoreCase);
+        if (description is null || !asWord.IsMatch(description)) return null;
+        return char.ToUpperInvariant(locality[0]) + locality[1..].ToLowerInvariant();
     }
 
     private static ImportedJob FromMetaTags(string html, string url)
@@ -278,6 +345,21 @@ public static partial class JobPostingParser
 
     [GeneratedRegex(@"<script[^>]*type\s*=\s*[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex JsonLdRegex();
+
+    [GeneratedRegex(@"\s+in\s+([^,]+(?:,[^,]+){1,4})$")]
+    private static partial Regex TrailingPlaceRegex();
+
+    [GeneratedRegex(@"\b[A-Za-z]\d[A-Za-z]\s?\d[A-Za-z]\d\b|\b\d{5}(?:-\d{4})?\b")]
+    private static partial Regex PostalCodeRegex();
+
+    [GeneratedRegex(@"^\d{3,}\s*[-–:]?\s+(?=\p{L})")]
+    private static partial Regex LeadingCodeRegex();
+
+    [GeneratedRegex(@"^[\w-]+(\.[\w-]+)+/\S*$")]
+    private static partial Regex DomainRegex();
+
+    [GeneratedRegex(@"^[A-Z0-9_-]{4,}$")]
+    private static partial Regex OfficeCodeRegex();
 
     [GeneratedRegex(@"<title[^>]*>(.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex TitleRegex();

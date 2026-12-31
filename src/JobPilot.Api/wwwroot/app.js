@@ -1,4 +1,6 @@
 const STAGES = ["Saved", "Applied", "Screening", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
+const OPEN_STAGES = STAGES.slice(0, 5);
+const CLOSED_STAGES = STAGES.slice(5);
 const $ = (sel, root = document) => root.querySelector(sel);
 
 const state = { apps: [], resumes: [], search: "", openId: null, editingId: null, authMode: "signin", resetToken: null };
@@ -39,6 +41,7 @@ async function api(path, options = {}, retried = false) {
   const headers = {};
   if (options.body) headers["Content-Type"] = "application/json";
   if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+  if (TIME_ZONE) headers["X-Time-Zone"] = TIME_ZONE; // so "overdue" follows the user's date, not the server's
   const res = await fetch(path, { ...options, headers, body: options.body ? JSON.stringify(options.body) : undefined });
   if (res.status === 401 && !path.startsWith("/api/auth/")) {
     if (!retried && await refreshSession()) return api(path, options, true);
@@ -55,6 +58,15 @@ async function api(path, options = {}, retried = false) {
 }
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const TIME_ZONE = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return null; } })();
+// Follow-ups are due on a date. The server stores that date at midnight UTC, so show it in UTC to keep the same day.
+const fmtDue = (d) => {
+  if (!d) return "";
+  const [y, m, day] = String(d).slice(0, 10).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, day)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+};
+const localToday = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`; };
+const dueState = (d) => { const day = String(d).slice(0, 10), today = localToday(); return day < today ? "overdue" : day === today ? "today" : ""; };
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
 const scoreClass = (s) => (s >= 70 ? "good" : s >= 40 ? "warn" : "bad");
 
@@ -70,6 +82,7 @@ async function refresh() {
   const q = state.search ? `?search=${encodeURIComponent(state.search)}` : "";
   const [apps, stats, due] = await Promise.all([api(`/api/applications${q}`), api("/api/stats"), api("/api/followups/upcoming?days=7")]);
   state.apps = apps;
+  $("#welcome").hidden = stats.total > 0;
   renderStats(stats);
   renderDue(due);
   renderBoard();
@@ -82,37 +95,48 @@ async function loadResumes() {
 function renderStats(s) {
   const active = s.byStatus.Applied + s.byStatus.Screening + s.byStatus.Interviewing + s.byStatus.Offer;
   $("#stats").innerHTML = [
-    ["Total", s.total],
+    ["Tracked", s.total],
     ["In progress", active],
     ["Interviews", s.byStatus.Interviewing],
     ["Offers", s.byStatus.Offer + s.byStatus.Accepted],
     ["Response rate", `${Math.round(s.responseRate * 100)}%`],
-    ["Follow-ups overdue", s.overdueFollowUps],
-  ].map(([label, value]) => `<div class="stat"><b>${esc(value)}</b><small>${esc(label)}</small></div>`).join("");
+    ["Follow-ups overdue", s.overdueFollowUps, s.overdueFollowUps > 0],
+  ].map(([label, value, alert]) => `<div class="stat${alert ? " alert" : ""}"><b>${esc(value)}</b><small>${esc(label)}</small></div>`).join("");
+  $("#summary-line").textContent = s.total === 0
+    ? "Nothing tracked yet."
+    : `${s.total} tracked, ${active} in progress${s.upcomingFollowUps ? `, ${s.upcomingFollowUps} follow-up${s.upcomingFollowUps === 1 ? "" : "s"} coming up` : ""}.`;
 }
 
 function renderDue(items) {
+  const urgent = items.filter((f) => f.isOverdue || f.isDueToday).length;
+  $("#followup-badge").hidden = urgent === 0;
+  $("#followup-badge").textContent = urgent;
   const el = $("#due");
   el.hidden = items.length === 0;
   el.innerHTML = `<strong>Follow-ups this week</strong><ul>${items.map((f) =>
-    `<li><span class="${f.isOverdue ? "overdue" : ""}">${fmtDate(f.dueAt)}${f.isOverdue ? " (overdue)" : ""}</span> · ${esc(f.title)} · <a href="#" data-open="${f.applicationId}">${esc(f.company)}</a></li>`).join("")}</ul>`;
+    `<li><span class="${f.isOverdue ? "overdue" : ""}">${fmtDue(f.dueAt)}${f.isOverdue ? " (overdue)" : f.isDueToday ? " (today)" : ""}</span> · ${esc(f.title)} · <a href="#" data-open="${f.applicationId}">${esc(f.company)}</a></li>`).join("")}</ul>`;
 }
 
+// Accepted, Rejected and Withdrawn share the last lane so all stages fit on one screen.
 function renderBoard() {
-  const board = $("#board");
-  board.innerHTML = STAGES.map((stage) => {
+  const lane = (stage) => {
     const cards = state.apps.filter((a) => a.status === stage);
-    return `<section class="column" data-stage="${stage}">
-      <h3>${stage}<span>${cards.length}</span></h3>
-      ${cards.map(cardHtml).join("") || `<div class="empty">Drop here</div>`}
+    return `<section class="lane" data-stage="${stage}">
+      <div class="lane-head">${stage}<span class="count">${cards.length}</span></div>
+      ${cards.map(cardHtml).join("") || (state.apps.length ? `<div class="lane-empty">None</div>` : "")}
     </section>`;
-  }).join("");
+  };
+  $("#board").innerHTML = OPEN_STAGES.map(lane).join("")
+    + `<div class="closed" aria-label="Closed">${CLOSED_STAGES.map(lane).join("")}</div>`;
 }
 
 function cardHtml(a) {
   const chips = [];
   if (a.bestMatchScore != null) chips.push(`<span class="chip ${scoreClass(a.bestMatchScore)}">Match ${a.bestMatchScore}%</span>`);
-  if (a.nextFollowUpAt) chips.push(`<span class="chip ${new Date(a.nextFollowUpAt) < new Date() ? "warn" : ""}">Follow up ${fmtDate(a.nextFollowUpAt)}</span>`);
+  if (a.nextFollowUpAt) {
+    const due = dueState(a.nextFollowUpAt);
+    chips.push(`<span class="chip ${due === "overdue" ? "warn" : "followup"}">Follow up ${due === "today" ? "today" : fmtDue(a.nextFollowUpAt)}</span>`);
+  }
   if (a.location) chips.push(`<span class="chip">${esc(a.location)}</span>`);
   return `<article class="card" draggable="true" data-id="${a.id}" tabindex="0">
     <div class="co">${esc(a.company)}</div>
@@ -128,18 +152,18 @@ function setupDragAndDrop() {
     if (card) e.dataTransfer.setData("text/plain", card.dataset.id);
   });
   board.addEventListener("dragover", (e) => {
-    const col = e.target.closest(".column");
+    const col = e.target.closest(".lane");
     if (!col) return;
     e.preventDefault();
     board.querySelectorAll(".drop").forEach((c) => c !== col && c.classList.remove("drop"));
     col.classList.add("drop");
   });
   board.addEventListener("dragleave", (e) => {
-    const col = e.target.closest(".column");
+    const col = e.target.closest(".lane");
     if (col && !col.contains(e.relatedTarget)) col.classList.remove("drop");
   });
   board.addEventListener("drop", async (e) => {
-    const col = e.target.closest(".column");
+    const col = e.target.closest(".lane");
     if (!col) return;
     e.preventDefault();
     col.classList.remove("drop");
@@ -192,12 +216,12 @@ async function openDrawer(id) {
 
     <h4>Follow-ups</h4>
     <ul class="list">${a.followUps.map((f) => `<li>
-        <span class="${f.isCompleted ? "done" : f.isOverdue ? "overdue" : ""}">${fmtDate(f.dueAt)} · ${esc(f.title)}</span>
+        <span class="${f.isCompleted ? "done" : f.isOverdue ? "overdue" : ""}">${fmtDue(f.dueAt)}${f.isOverdue ? " (overdue)" : f.isDueToday ? " (today)" : ""} · ${esc(f.title)}</span>
         ${f.isCompleted ? "" : `<button class="ghost" data-complete="${f.id}">Done</button>`}
       </li>`).join("") || `<li class="empty">No follow-ups yet</li>`}</ul>
     <form id="d-followup" class="row">
       <label>Reminder <input name="title" required maxlength="200" placeholder="Email the recruiter"></label>
-      <label>Due <input name="dueAt" type="date" required value="${new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)}"></label>
+      <label>Due <input name="dueAt" type="date" required value="${(() => { const d = new Date(Date.now() + 7 * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })()}"></label>
       <button type="submit">Add</button>
     </form>
 
@@ -212,6 +236,7 @@ async function openDrawer(id) {
     ${matches.length > 1 ? `<p class="sub">Earlier scores: ${matches.slice(1).map((m) => `${m.score}% (${fmtDate(m.createdAt)})`).join(", ")}</p>` : ""}
 
     <h4>Cover letter</h4>
+    <p class="sub">A draft is only a starting point. Read every line, fix anything that isn't true, and add your own details before you send it.</p>
     <div class="row">
       <label>Tone <select id="d-tone"><option>professional</option><option>friendly</option><option>concise</option></select></label>
       <label>Your name <input id="d-name" maxlength="200" placeholder="Optional"></label>
@@ -237,7 +262,7 @@ async function openDrawer(id) {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      await api(`/api/applications/${id}/followups`, { method: "POST", body: { title: f.get("title"), dueAt: `${f.get("dueAt")}T09:00:00` } });
+      await api(`/api/applications/${id}/followups`, { method: "POST", body: { title: f.get("title"), dueAt: `${f.get("dueAt")}T00:00:00` } });
       await Promise.all([refresh(), openDrawer(id)]);
     } catch (err) { toast(err.message); }
   };
@@ -280,7 +305,7 @@ async function openDrawer(id) {
 
 function letterHtml(c) {
   return `<div class="result" data-letter="${c.id}">
-    <small class="sub">${esc(c.tone)} · by ${esc(c.provider)} · ${fmtDate(c.createdAt)}${c.updatedAt !== c.createdAt ? " · edited" : ""}</small>
+    <small class="sub">${esc(c.tone)} · ${providerLabel(c.provider)} · ${fmtDate(c.createdAt)}${c.updatedAt !== c.createdAt ? " · edited" : ""}</small>
     <textarea class="letter-edit" aria-label="Cover letter text">${esc(c.text)}</textarea>
     <div class="dlg-actions">
       <button class="ghost danger" data-action="delete">Delete</button>
@@ -290,10 +315,12 @@ function letterHtml(c) {
   </div>`;
 }
 
+const providerLabel = (p) => ({ template: "fill-in template, no AI", keyword: "keyword match, no AI", claude: "by Claude", ollama: "by local AI (Ollama)" }[p] ?? `by ${esc(p)}`);
+
 function matchHtml(m) {
   const list = (items) => items.map(esc).join(", ") || "none";
   return `<div class="result">
-    <span class="score ${scoreClass(m.score)}">${m.score}%</span> <small class="sub">by ${esc(m.provider)} · ${fmtDate(m.createdAt)}</small>
+    <span class="score ${scoreClass(m.score)}">${m.score}%</span> <small class="sub">${providerLabel(m.provider)} · ${fmtDate(m.createdAt)}</small>
     <p>${esc(m.summary)}</p>
     <p><b>Matched:</b> ${list(m.matchedSkills)}</p>
     <p><b>Missing:</b> ${list(m.missingSkills)}</p>
@@ -305,7 +332,8 @@ async function busy(button, fn) {
   const label = button.textContent;
   button.disabled = true;
   button.textContent = "Working…";
-  try { await fn(); } catch (err) { toast(err.message); } finally { button.disabled = false; button.textContent = label; }
+  const slow = setTimeout(() => (button.textContent = "Still working, this can take up to a minute…"), 6000);
+  try { await fn(); } catch (err) { toast(err.message); } finally { clearTimeout(slow); button.disabled = false; button.textContent = label; }
 }
 
 function closeDrawer() {
@@ -367,6 +395,21 @@ function renderResumes() {
   }));
 }
 
+function toggleMenu(open) {
+  $("#account-menu").hidden = !open;
+  $("#account-btn").setAttribute("aria-expanded", String(open));
+}
+
+async function openFollowUps() {
+  const items = await api("/api/followups/upcoming?days=30").catch((err) => { toast(err.message); return null; });
+  if (!items) return;
+  $("#followup-list").innerHTML = items.map((f) => `<li>
+      <span><span class="${f.isOverdue ? "overdue" : ""}">${fmtDue(f.dueAt)}${f.isOverdue ? " (overdue)" : f.isDueToday ? " (today)" : ""}</span> · ${esc(f.title)}</span>
+      <a href="#" data-open="${f.applicationId}">${esc(f.company)}</a>
+    </li>`).join("") || `<li class="empty">No open follow-ups. Add one from an application's panel.</li>`;
+  $("#dlg-followups").showModal();
+}
+
 function showAuth() {
   $("#app").hidden = true;
   $("#drawer").hidden = true;
@@ -396,6 +439,7 @@ function setAuthMode(mode) {
     forgot: "Enter your email and we'll send you a link to choose a new password.",
     reset: "Choose a new password for your account.",
   }[mode];
+  $("#auth-title").textContent = { signin: "Welcome back", register: "Create your account", forgot: "Reset your password", reset: "Choose a new password" }[mode];
   $("#auth-toggle").textContent = mode === "signin" ? "New here? Create an account" : "Back to sign in";
   $("#auth-error").textContent = "";
   $("#auth-notice").textContent = "";
@@ -445,7 +489,10 @@ function signOut() {
 function showApp() {
   $("#auth").hidden = true;
   $("#app").hidden = false;
-  $("#user-name").textContent = session.user.displayName;
+  const name = session.user.displayName || session.user.email;
+  $("#user-name").textContent = name;
+  $("#user-email").textContent = session.user.email || "";
+  $("#account-btn").textContent = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
   refresh().catch((err) => toast(err.message));
 }
 
@@ -488,11 +535,21 @@ function init() {
   $("#form-auth").onsubmit = submitAuth;
   $("#auth-toggle").onclick = (e) => { e.preventDefault(); state.resetToken = null; setAuthMode(state.authMode === "signin" ? "register" : "signin"); };
   $("#auth-forgot").onclick = (e) => { e.preventDefault(); setAuthMode("forgot"); };
-  $("#btn-logout").onclick = (e) => { e.preventDefault(); signOut(); };
+  $("#btn-logout").onclick = (e) => { e.preventDefault(); toggleMenu(false); signOut(); };
   $("#btn-import").onclick = (e) => importJob(e.target);
   setupDragAndDrop();
   $("#btn-new").onclick = () => openAppForm(null);
-  $("#btn-resumes").onclick = openResumes;
+  $("#btn-welcome-new").onclick = () => openAppForm(null);
+  $("#nav-resumes").onclick = (e) => { e.preventDefault(); openResumes(); };
+  $("#menu-resumes").onclick = () => { toggleMenu(false); openResumes(); };
+  $("#nav-board").onclick = (e) => { e.preventDefault(); closeDrawer(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  $("#nav-followups").onclick = (e) => { e.preventDefault(); openFollowUps(); };
+  $("#account-btn").onclick = () => toggleMenu($("#account-menu").hidden);
+  document.addEventListener("click", (e) => { if (!e.target.closest(".account")) toggleMenu(false); });
+  $("#followup-list").addEventListener("click", (e) => {
+    const link = e.target.closest("[data-open]");
+    if (link) { e.preventDefault(); $("#dlg-followups").close(); openDrawer(Number(link.dataset.open)); }
+  });
   $("#d-close").onclick = closeDrawer;
   $("#form-app").onsubmit = saveAppForm;
   $("#form-resume").onsubmit = async (e) => {

@@ -1,6 +1,7 @@
 using JobPilot.Api.Data;
 using JobPilot.Api.Dtos;
 using JobPilot.Api.Models;
+using JobPilot.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -9,7 +10,7 @@ namespace JobPilot.Api.Controllers;
 
 [ApiController]
 [Authorize]
-public class FollowUpsController(JobPilotDbContext db, TimeProvider clock) : ControllerBase
+public class FollowUpsController(JobPilotDbContext db, TimeProvider clock, UserToday today) : ControllerBase
 {
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -19,7 +20,7 @@ public class FollowUpsController(JobPilotDbContext db, TimeProvider clock) : Con
         if (!await db.Applications.AnyAsync(a => a.Id == applicationId)) return NotFound();
         var items = await db.FollowUps.AsNoTracking().Include(f => f.JobApplication)
             .Where(f => f.JobApplicationId == applicationId).OrderBy(f => f.DueAt).ToListAsync();
-        return items.Select(f => FollowUpDto.From(f, Now)).ToList();
+        return items.Select(f => FollowUpDto.From(f, today.Date)).ToList();
     }
 
     [HttpPost("api/applications/{applicationId:int}/followups")]
@@ -28,28 +29,28 @@ public class FollowUpsController(JobPilotDbContext db, TimeProvider clock) : Con
         var app = await db.Applications.FindAsync(applicationId);
         if (app is null) return NotFound();
 
-        var followUp = new FollowUp { JobApplicationId = applicationId, Title = req.Title.Trim(), Note = req.Note, DueAt = ToUtc(req.DueAt), CreatedAt = Now };
+        var followUp = new FollowUp { JobApplicationId = applicationId, Title = req.Title.Trim(), Note = req.Note, DueAt = UserToday.DueDate(req.DueAt), CreatedAt = Now };
         db.FollowUps.Add(followUp);
         app.UpdatedAt = Now;
         await db.SaveChangesAsync();
-        return CreatedAtAction(nameof(Get), new { id = followUp.Id }, FollowUpDto.From(followUp, Now));
+        return CreatedAtAction(nameof(Get), new { id = followUp.Id }, FollowUpDto.From(followUp, today.Date));
     }
 
     /// <summary>Open follow-ups that are overdue or due within the next <paramref name="days"/> days, soonest first.</summary>
     [HttpGet("api/followups/upcoming")]
     public async Task<IEnumerable<FollowUpDto>> Upcoming([FromQuery] int days = 7)
     {
-        var until = Now.AddDays(Math.Clamp(days, 0, 365));
+        var until = today.Date.AddDays(Math.Clamp(days, 0, 365) + 1); // through the end of the last day
         var items = await db.FollowUps.AsNoTracking().Include(f => f.JobApplication)
-            .Where(f => !f.IsCompleted && f.DueAt <= until).OrderBy(f => f.DueAt).ToListAsync();
-        return items.Select(f => FollowUpDto.From(f, Now));
+            .Where(f => !f.IsCompleted && f.DueAt < until).OrderBy(f => f.DueAt).ToListAsync();
+        return items.Select(f => FollowUpDto.From(f, today.Date));
     }
 
     [HttpGet("api/followups/{id:int}")]
     public async Task<ActionResult<FollowUpDto>> Get(int id)
     {
         var f = await db.FollowUps.AsNoTracking().Include(x => x.JobApplication).FirstOrDefaultAsync(x => x.Id == id);
-        return f is null ? NotFound() : FollowUpDto.From(f, Now);
+        return f is null ? NotFound() : FollowUpDto.From(f, today.Date);
     }
 
     [HttpPut("api/followups/{id:int}")]
@@ -59,9 +60,9 @@ public class FollowUpsController(JobPilotDbContext db, TimeProvider clock) : Con
         if (f is null) return NotFound();
         f.Title = req.Title.Trim();
         f.Note = req.Note;
-        f.DueAt = ToUtc(req.DueAt);
+        f.DueAt = UserToday.DueDate(req.DueAt);
         await db.SaveChangesAsync();
-        return FollowUpDto.From(f, Now);
+        return FollowUpDto.From(f, today.Date);
     }
 
     [HttpPost("api/followups/{id:int}/complete")]
@@ -75,7 +76,7 @@ public class FollowUpsController(JobPilotDbContext db, TimeProvider clock) : Con
             f.CompletedAt = Now;
             await db.SaveChangesAsync();
         }
-        return FollowUpDto.From(f, Now);
+        return FollowUpDto.From(f, today.Date);
     }
 
     [HttpDelete("api/followups/{id:int}")]
@@ -88,10 +89,4 @@ public class FollowUpsController(JobPilotDbContext db, TimeProvider clock) : Con
         return NoContent();
     }
 
-    private static DateTime ToUtc(DateTime d) => d.Kind switch
-    {
-        DateTimeKind.Utc => d,
-        DateTimeKind.Local => d.ToUniversalTime(),
-        _ => DateTime.SpecifyKind(d, DateTimeKind.Utc),
-    };
 }
