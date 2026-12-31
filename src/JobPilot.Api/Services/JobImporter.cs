@@ -134,11 +134,29 @@ public static partial class JobPostingParser
             if (LooksLikeUrl(company)) company = null;
         }
         var position = Clean(job.Position);
+        if (position is not null)
+        {
+            var place = TrailingPlaceRegex().Match(position);
+            if (place.Success && IsPlace(place.Groups[1].Value)) position = position[..place.Index].TrimEnd(' ', '-', ',');
+        }
         if (position is not null && (LooksLikeUrl(position) || GenericTitles.Contains(position.TrimEnd('.', ':')))) position = null;
         var location = Clean(job.Location);
         if (location is not null) location = Regex.Replace(location, @"\s*,\s*", ", ");
         return job with { Company = company, Position = position, Location = location };
     }
+
+    // Some sites append the location to the title: "Junior Developer in Toronto, Ontario, CA, M2N 7E6".
+    // The tail is cut only when it has a postal code, a province or state, or a country, so "Engineer in Test" stays whole.
+    private static bool IsPlace(string tail) =>
+        PostalCodeRegex().IsMatch(tail)
+        || tail.Split(',').Skip(1).Select(p => p.Trim()).Any(p => Regions.Contains(p));
+
+    private static readonly HashSet<string> Regions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CA", "Canada", "US", "USA", "United States", "ON", "Ontario", "QC", "Quebec", "Québec", "BC", "British Columbia",
+        "AB", "Alberta", "MB", "Manitoba", "SK", "Saskatchewan", "NS", "Nova Scotia", "NB", "New Brunswick",
+        "NL", "Newfoundland and Labrador", "PE", "Prince Edward Island", "YT", "Yukon", "NT", "Northwest Territories", "NU", "Nunavut",
+    };
 
     private static bool LooksLikeUrl(string s) =>
         s.Contains("://") || s.StartsWith("www.", StringComparison.OrdinalIgnoreCase) || DomainRegex().IsMatch(s);
@@ -327,6 +345,12 @@ public static partial class JobPostingParser
 
     [GeneratedRegex(@"<script[^>]*type\s*=\s*[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex JsonLdRegex();
+
+    [GeneratedRegex(@"\s+in\s+([^,]+(?:,[^,]+){1,4})$")]
+    private static partial Regex TrailingPlaceRegex();
+
+    [GeneratedRegex(@"\b[A-Za-z]\d[A-Za-z]\s?\d[A-Za-z]\d\b|\b\d{5}(?:-\d{4})?\b")]
+    private static partial Regex PostalCodeRegex();
 
     [GeneratedRegex(@"^\d{3,}\s*[-–:]?\s+(?=\p{L})")]
     private static partial Regex LeadingCodeRegex();

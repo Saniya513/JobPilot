@@ -54,6 +54,10 @@ public class JobPostingParserTests
     [InlineData("jobs.example.com/careers/42", "Careers", null, null)]
     [InlineData("Booking.com", "Software Engineer", "Booking.com", "Software Engineer")]
     [InlineData("3M Canada", "Data Analyst", "3M Canada", "Data Analyst")]
+    [InlineData("Serco NA", "Junior Application Developer-Hybrid-Toronto in Toronto, Ontario, CA, M2N 7E6", "Serco NA", "Junior Application Developer-Hybrid-Toronto")]
+    [InlineData("Acme", "Developer in Waterloo, ON", "Acme", "Developer")]
+    [InlineData("Acme", "Software Engineer in Test", "Acme", "Software Engineer in Test")]
+    [InlineData("Acme", "Specialist in Payments, Risk and Fraud", "Acme", "Specialist in Payments, Risk and Fraud")]
     public void Values_that_are_not_a_company_or_role_are_left_empty(string company, string position, string? expectedCompany, string? expectedPosition)
     {
         var job = JobPostingParser.Tidy(new ImportedJob(company, position, "Etobicoke,ON", null, null, null, "https://x.example/", "meta"));
