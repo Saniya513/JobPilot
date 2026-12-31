@@ -531,9 +531,6 @@ function takeResetToken() {
   return true;
 }
 
-// Design preview: ?look=bold
-if (new URLSearchParams(location.search).get("look") === "bold") document.documentElement.dataset.look = "bold";
-
 function init() {
   $("#form-auth").onsubmit = submitAuth;
   $("#auth-toggle").onclick = (e) => { e.preventDefault(); state.resetToken = null; setAuthMode(state.authMode === "signin" ? "register" : "signin"); };
