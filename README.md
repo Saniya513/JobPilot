@@ -40,6 +40,8 @@ dotnet user-secrets init
 dotnet user-secrets set ANTHROPIC_API_KEY "sk-ant-..."
 ```
 
+Or, for free, use a local model through [Ollama](https://ollama.com): install it, run `ollama pull qwen2.5:7b`, and set `Ollama__BaseUrl=http://localhost:11434`. Claude wins if both are set. A 7B model on a laptop takes from a few seconds to a minute per answer, and if Ollama isn't running the app falls back to the keyword matcher and template letter.
+
 Each user gets 50 Claude calls a day (`Ai:DailyLimitPerUser`, 0 = no limit). Repeat requests with the same input come from a cache table and don't count.
 
 Other settings:
@@ -50,8 +52,15 @@ Other settings:
 | `Email__Host`, `Email__Port`, `Email__Username`, `Email__Password`, `Email__From` | SMTP for reset emails. Without it the email is printed to the console |
 | `App__PublicUrl` | Base URL for links in emails |
 | `Jwt__Key` | Token signing key, required outside development |
+| `Ollama__BaseUrl`, `Ollama__Model`, `Ollama__TimeoutSeconds` | Local AI through Ollama (default model `qwen2.5:7b`, 300 s timeout) |
 
-Docker:
+Docker Compose (copy `.env.example` to `.env` first):
+
+```bash
+docker compose up --build
+```
+
+The app is at http://localhost:8080 and reaches Ollama on your computer at `host.docker.internal`. Data is kept in the `jobpilot-data` volume. Plain Docker works too:
 
 ```bash
 docker build -t jobpilot .

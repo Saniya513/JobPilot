@@ -326,7 +326,7 @@ async function busy(button, fn) {
   const label = button.textContent;
   button.disabled = true;
   button.textContent = "Working…";
-  const slow = setTimeout(() => (button.textContent = "Still working, local AI can take a minute…"), 6000);
+  const slow = setTimeout(() => (button.textContent = "Still working, this can take up to a minute…"), 6000);
   try { await fn(); } catch (err) { toast(err.message); } finally { clearTimeout(slow); button.disabled = false; button.textContent = label; }
 }
 
