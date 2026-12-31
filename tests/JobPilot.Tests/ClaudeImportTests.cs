@@ -116,7 +116,7 @@ public class ClaudeImportTests(ClaudeImportFactory factory) : IClassFixture<Clau
     [Fact]
     public async Task Without_an_answer_from_Claude_the_meta_tags_are_used()
     {
-        factory.WebPages["https://northwind.example.com/jobs/8"] = PlainPage;
+        factory.WebPages["https://northwind.example.com/jobs/8"] = PlainPage.Replace("Careers | Northwind", "Backend Developer at Northwind | Careers");
         var http = await factory.CreateSignedInClient();
         var saved = factory.Extractor.Answer;
         factory.Extractor.Answer = null;
@@ -125,7 +125,23 @@ public class ClaudeImportTests(ClaudeImportFactory factory) : IClassFixture<Clau
             var job = (await (await http.PostAsJsonAsync("/api/applications/import", new ImportJobRequest("https://northwind.example.com/jobs/8")))
                 .Content.ReadFromJsonAsync<ImportedJob>(Json))!;
             Assert.Equal("meta", job.Source);
-            Assert.Equal("Careers", job.Position);
+            Assert.Equal("Backend Developer", job.Position);
+            Assert.Equal("Northwind", job.Company);
+        }
+        finally { factory.Extractor.Answer = saved; }
+    }
+
+    [Fact]
+    public async Task A_page_heading_alone_is_not_taken_as_the_job_title()
+    {
+        factory.WebPages["https://northwind.example.com/jobs/10"] = PlainPage;
+        var http = await factory.CreateSignedInClient();
+        var saved = factory.Extractor.Answer;
+        factory.Extractor.Answer = null;
+        try
+        {
+            var res = await http.PostAsJsonAsync("/api/applications/import", new ImportJobRequest("https://northwind.example.com/jobs/10"));
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, res.StatusCode);
         }
         finally { factory.Extractor.Answer = saved; }
     }

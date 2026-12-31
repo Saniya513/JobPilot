@@ -53,17 +53,23 @@ public class JobImporter(HttpClient http, ILogger<JobImporter> logger, IJobPageE
         }
 
         var job = JobPostingParser.Parse(html, uri.ToString());
-        if (job.Source == "json-ld") return job;
+        if (job.Source == "json-ld" && job.Company is not null && job.Position is not null) return job;
 
-        // No structured data: meta tags usually give only a title, so let Claude read the page itself.
+        // No usable structured data (meta tags usually give only a title), so let Claude read the page itself.
         var text = JobPostingParser.PageText(html);
         if (text.Length < 200) return job;
         if (text.Length > MaxPageTextChars) text = text[..MaxPageTextChars];
         var ai = await extractor.ExtractAsync(text, uri.ToString(), ct);
         if (ai is null) return job;
 
-        return new ImportedJob(ai.Company ?? job.Company, ai.Position ?? job.Position, ai.Location ?? job.Location,
-            ai.JobDescription ?? job.JobDescription, ai.SalaryMin, ai.SalaryMax, job.JobUrl, "claude");
+        var fromClaude = JobPostingParser.Tidy(new ImportedJob(ai.Company, ai.Position, ai.Location, ai.JobDescription,
+            ai.SalaryMin, ai.SalaryMax, job.JobUrl, "claude"));
+        return fromClaude with
+        {
+            Company = fromClaude.Company ?? job.Company, Position = fromClaude.Position ?? job.Position, Location = fromClaude.Location ?? job.Location,
+            JobDescription = fromClaude.JobDescription ?? job.JobDescription,
+            SalaryMin = fromClaude.SalaryMin ?? job.SalaryMin, SalaryMax = fromClaude.SalaryMax ?? job.SalaryMax,
+        };
     }
 
     /// <summary>
@@ -112,7 +118,38 @@ public class JobImporter(HttpClient http, ILogger<JobImporter> logger, IJobPageE
 /// </summary>
 public static partial class JobPostingParser
 {
-    public static ImportedJob Parse(string html, string url)
+    public static ImportedJob Parse(string html, string url) => Tidy(ParseRaw(html, url));
+
+    /// <summary>
+    /// Clears values that aren't a real company or role, so the form leaves the field empty for the person to fill in.
+    /// Seen on real sites: the page URL as the company, "Job Details" as the title, and an internal code in front of
+    /// the company name ("08763 Citi Canada Technology Services ULC").
+    /// </summary>
+    public static ImportedJob Tidy(ImportedJob job)
+    {
+        var company = Clean(job.Company);
+        if (company is not null)
+        {
+            company = LeadingCodeRegex().Replace(company, "");
+            if (LooksLikeUrl(company)) company = null;
+        }
+        var position = Clean(job.Position);
+        if (position is not null && (LooksLikeUrl(position) || GenericTitles.Contains(position.TrimEnd('.', ':')))) position = null;
+        var location = Clean(job.Location);
+        if (location is not null) location = Regex.Replace(location, @"\s*,\s*", ", ");
+        return job with { Company = company, Position = position, Location = location };
+    }
+
+    private static bool LooksLikeUrl(string s) =>
+        s.Contains("://") || s.StartsWith("www.", StringComparison.OrdinalIgnoreCase) || DomainRegex().IsMatch(s);
+
+    private static readonly HashSet<string> GenericTitles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Job Details", "Job Detail", "Job Description", "Job Posting", "Job", "Jobs", "Careers", "Career Opportunities",
+        "Job Opportunities", "Current Openings", "Apply", "Apply Now", "Search Jobs", "Job Search", "Home", "Candidate Portal",
+    };
+
+    private static ImportedJob ParseRaw(string html, string url)
     {
         foreach (Match m in JsonLdRegex().Matches(html))
         {
@@ -290,6 +327,12 @@ public static partial class JobPostingParser
 
     [GeneratedRegex(@"<script[^>]*type\s*=\s*[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex JsonLdRegex();
+
+    [GeneratedRegex(@"^\d{3,}\s*[-–:]?\s+(?=\p{L})")]
+    private static partial Regex LeadingCodeRegex();
+
+    [GeneratedRegex(@"^[\w-]+(\.[\w-]+)+/\S*$")]
+    private static partial Regex DomainRegex();
 
     [GeneratedRegex(@"^[A-Z0-9_-]{4,}$")]
     private static partial Regex OfficeCodeRegex();

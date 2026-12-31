@@ -66,7 +66,7 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 
 /* Board: five open stages plus one lane that stacks the closed ones, so everything fits without sideways scrolling */
 .board { display: grid; grid-template-columns: repeat(6, minmax(170px, 1fr)); gap: 14px; padding: 22px 28px 32px; overflow-x: auto; min-height: 60vh; }
-.lane { background: var(--lane); border-radius: 4px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 240px; }
+.lane { min-width: 0; background: var(--lane); border-radius: 4px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 240px; }
 .lane-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; margin: 2px 2px 4px; }
 .lane-head::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--stage); }
 .lane-head .count { margin-left: auto; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -81,7 +81,7 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 [data-stage="Offer"] { --stage: var(--s-offer); } [data-stage="Accepted"] { --stage: var(--s-accepted); }
 [data-stage="Rejected"] { --stage: var(--s-rejected); } [data-stage="Withdrawn"] { --stage: var(--s-withdrawn); }
 
-.card { flex: none; background: var(--card); border-left: 3px solid var(--stage); border-radius: 3px; padding: 9px 11px; cursor: grab; box-shadow: 0 1px 0 var(--rule); }
+.card { flex: none; min-width: 0; overflow-wrap: anywhere; background: var(--card); border-left: 3px solid var(--stage); border-radius: 3px; padding: 9px 11px; cursor: grab; box-shadow: 0 1px 0 var(--rule); }
 .card:hover, .card:focus-visible { box-shadow: 0 0 0 1px var(--stage); outline: none; }
 .card .co { font-weight: 600; }
 .card .pos { color: var(--muted); font-size: 14px; line-height: 1.35; }
@@ -93,7 +93,7 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 /* Side panel */
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(540px, 100%); background: var(--paper); border-left: 1px solid var(--rule); box-shadow: -12px 0 30px rgba(20,18,12,.18); overflow-y: auto; padding: 22px 26px 40px; z-index: 10; }
 .drawer-head { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
-.drawer h2 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: 22px; line-height: 1.2; }
+.drawer h2 { margin: 0; overflow-wrap: anywhere; font-family: var(--serif); font-weight: 600; font-size: 22px; line-height: 1.2; }
 .drawer h4 { margin: 26px 0 8px; padding-bottom: 6px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--rule); }
 .sub { color: var(--muted); margin: 2px 0 12px; }
 .row { display: flex; gap: 8px; align-items: end; }
