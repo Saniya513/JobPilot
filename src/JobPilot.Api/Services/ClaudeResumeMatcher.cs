@@ -8,7 +8,6 @@ public class MatchingOptions
 {
     public const string Section = "Matching";
 
-    /// <summary>Claude model used for matching.</summary>
     public string Model { get; set; } = "claude-opus-5-5";
 }
 

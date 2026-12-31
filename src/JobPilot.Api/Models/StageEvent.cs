@@ -1,6 +1,5 @@
 namespace JobPilot.Api.Models;
 
-/// <summary>One move of an application from one stage to another.</summary>
 public class StageEvent
 {
     public int Id { get; set; }

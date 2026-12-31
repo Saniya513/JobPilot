@@ -10,7 +10,6 @@ namespace JobPilot.Api.Services;
 /// <summary>Random, unguessable tokens for refresh tokens and password reset links, and the hashes we store instead.</summary>
 public static class SecureToken
 {
-    /// <summary>32 random bytes (256 bits), URL-safe base64.</summary>
     public static string New() => Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
 
     /// <summary>SHA-256, hex. A fast hash is fine here because the token is random, unlike a password.</summary>
@@ -59,7 +58,6 @@ public class AuthSessionService(JobPilotDbContext db, TokenService tokens, JwtOp
         return await IssueAsync(stored.User, ct);
     }
 
-    /// <summary>Signs out one session. Unknown tokens are ignored.</summary>
     public async Task RevokeAsync(string refreshToken, CancellationToken ct = default)
     {
         var stored = await db.RefreshTokens.FirstOrDefaultAsync(t => t.TokenHash == SecureToken.Hash(refreshToken), ct);

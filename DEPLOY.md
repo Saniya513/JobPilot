@@ -2,7 +2,7 @@
 
 JobPilot is one ASP.NET Core app (API + board) plus a database. Online, use **PostgreSQL**: hosting providers manage it for you, it survives redeploys, and more than one copy of the app can share it. SQLite still works on any host that keeps a file on disk between restarts.
 
-Two ready-made paths: **Render** (fastest, one click, free to try) and **Azure App Service** (fits a C#/.NET resume; free with Azure for Students). Both need you to sign in with your own account; everything else is already in the repo.
+There are two setups in the repo: **Render** (one click, free to try) and **Azure App Service** (free with Azure for Students).
 
 ## Settings
 
@@ -31,9 +31,9 @@ The repo has a `render.yaml` **Blueprint** that creates the web app (from the `D
 3. Render asks for the values marked `sync: false`: paste your `ANTHROPIC_API_KEY` (or leave it empty), and the `Email__*` values if you have an SMTP service (or leave them empty).
 4. Wait for the first deploy (a few minutes), then open `https://jobpilot-xxxx.onrender.com`.
 
-Every push to `main` redeploys automatically. Free plan notes: the app sleeps after 15 minutes without visits (the first visit after that takes about a minute), and **free Render databases expire after 30 days**. That's fine for a demo; for a link on your resume that must keep working, upgrade the database to the smallest paid plan, or use a free external PostgreSQL such as Neon and put its connection string in `ConnectionStrings__JobPilot`.
+Every push to `main` redeploys automatically. Free plan notes: the app sleeps after 15 minutes without visits (the first visit after that takes about a minute), and **free Render databases expire after 30 days**. That's fine for a demo; to keep it running longer, upgrade the database to the smallest paid plan, or use a free external PostgreSQL such as Neon and put its connection string in `ConnectionStrings__JobPilot`.
 
-## Option 2: Azure App Service (recommended for a .NET resume)
+## Option 2: Azure App Service
 
 **Azure for Students** gives free credit with no credit card, and includes a free tier of Azure Database for PostgreSQL.
 

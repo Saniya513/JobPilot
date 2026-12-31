@@ -1,15 +1,9 @@
-// JobPilot board: a small vanilla-JS frontend for the JobPilot REST API.
-// Every change goes through the same /api endpoints that Swagger documents.
-
 const STAGES = ["Saved", "Applied", "Screening", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
 const $ = (sel, root = document) => root.querySelector(sel);
 
 const state = { apps: [], resumes: [], search: "", openId: null, editingId: null, authMode: "signin", resetToken: null };
 
-// ---------- Sign-in tokens ----------
-// Login returns a short-lived access token (15 minutes) and a refresh token (30 days). Both are kept in
-// localStorage so a page refresh doesn't sign you out. When the access token expires, the API answers 401
-// and api() quietly trades the refresh token for a new pair, then repeats the request.
+// On a 401, api() swaps the refresh token for a new pair and retries once.
 const auth = {
   get() { try { return JSON.parse(localStorage.getItem("jobpilot.auth")); } catch { return null; } },
   set(value) { try { localStorage.setItem("jobpilot.auth", JSON.stringify(value)); } catch { /* private mode */ } },
@@ -41,7 +35,6 @@ function refreshSession() {
   return refreshing;
 }
 
-// ---------- API helper ----------
 async function api(path, options = {}, retried = false) {
   const headers = {};
   if (options.body) headers["Content-Type"] = "application/json";
@@ -61,7 +54,6 @@ async function api(path, options = {}, retried = false) {
   return data;
 }
 
-// Escape user text before putting it into HTML.
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
 const scoreClass = (s) => (s >= 70 ? "good" : s >= 40 ? "warn" : "bad");
@@ -74,7 +66,6 @@ function toast(msg) {
   toast.timer = setTimeout(() => (t.hidden = true), 2600);
 }
 
-// ---------- Loading ----------
 async function refresh() {
   const q = state.search ? `?search=${encodeURIComponent(state.search)}` : "";
   const [apps, stats, due] = await Promise.all([api(`/api/applications${q}`), api("/api/stats"), api("/api/followups/upcoming?days=7")]);
@@ -88,7 +79,6 @@ async function loadResumes() {
   state.resumes = await api("/api/resumes");
 }
 
-// ---------- Rendering ----------
 function renderStats(s) {
   const active = s.byStatus.Applied + s.byStatus.Screening + s.byStatus.Interviewing + s.byStatus.Offer;
   $("#stats").innerHTML = [
@@ -131,7 +121,6 @@ function cardHtml(a) {
   </article>`;
 }
 
-// ---------- Drag and drop between stages ----------
 function setupDragAndDrop() {
   const board = $("#board");
   board.addEventListener("dragstart", (e) => {
@@ -180,7 +169,6 @@ async function moveTo(id, stage, note) {
   }
 }
 
-// ---------- Application detail panel ----------
 async function openDrawer(id) {
   state.openId = id;
   const [a, matches, letters] = await Promise.all([
@@ -268,7 +256,6 @@ async function openDrawer(id) {
     $("#d-letters").insertAdjacentHTML("afterbegin", letterHtml(c));
     toast("Draft saved");
   });
-  // Save / copy / delete buttons on saved letters (one handler for all of them).
   $("#d-letters").onclick = async (e) => {
     const box = e.target.closest("[data-letter]");
     const action = e.target.dataset.action;
@@ -326,7 +313,6 @@ function closeDrawer() {
   $("#drawer").hidden = true;
 }
 
-// ---------- New / edit application form ----------
 function openAppForm(app) {
   const form = $("#form-app");
   form.reset();
@@ -364,7 +350,6 @@ async function saveAppForm(e) {
   }
 }
 
-// ---------- Resumes ----------
 async function openResumes() {
   await loadResumes();
   renderResumes();
@@ -382,7 +367,6 @@ function renderResumes() {
   }));
 }
 
-// ---------- Sign in / sign out ----------
 function showAuth() {
   $("#app").hidden = true;
   $("#drawer").hidden = true;
@@ -447,7 +431,7 @@ async function submitAuth(e) {
 }
 
 function signOut() {
-  // Tell the server to stop accepting this refresh token. Fire and forget: signing out locally works regardless.
+  // fire and forget, local sign out works either way
   if (session?.refreshToken) {
     fetch("/api/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken: session.refreshToken }) }).catch(() => {});
   }
@@ -465,7 +449,6 @@ function showApp() {
   refresh().catch((err) => toast(err.message));
 }
 
-// ---------- Import a job from its link ----------
 async function importJob(button) {
   const url = $("#import-url").value.trim();
   if (!url) return toast("Paste the link to the job posting first");
@@ -501,7 +484,6 @@ function takeResetToken() {
   return true;
 }
 
-// ---------- Wiring ----------
 function init() {
   $("#form-auth").onsubmit = submitAuth;
   $("#auth-toggle").onclick = (e) => { e.preventDefault(); state.resetToken = null; setAuthMode(state.authMode === "signin" ? "register" : "signin"); };

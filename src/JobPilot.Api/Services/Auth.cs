@@ -6,7 +6,6 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace JobPilot.Api.Services;
 
-/// <summary>Who is making the current request. Null when nobody is signed in.</summary>
 public interface ICurrentUser
 {
     int? UserId { get; }

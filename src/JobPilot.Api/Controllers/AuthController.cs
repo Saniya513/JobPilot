@@ -138,7 +138,6 @@ public class AuthController(
         return NoContent();
     }
 
-    /// <summary>The signed-in user.</summary>
     [Authorize]
     [HttpGet("me")]
     public async Task<ActionResult<UserDto>> Me()

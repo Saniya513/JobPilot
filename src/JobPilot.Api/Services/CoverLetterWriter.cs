@@ -6,7 +6,6 @@ namespace JobPilot.Api.Services;
 
 public record CoverLetterDraft(string Text, string Provider);
 
-/// <summary>Drafts a cover letter for one application from one resume.</summary>
 public interface ICoverLetterWriter
 {
     Task<CoverLetterDraft> DraftAsync(CoverLetterInput input, CancellationToken ct = default);

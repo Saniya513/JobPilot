@@ -37,7 +37,6 @@ public class LogEmailSender(ILogger<LogEmailSender> logger) : IEmailSender
     }
 }
 
-/// <summary>Sends real email through any SMTP server, using MailKit.</summary>
 public class SmtpEmailSender(EmailOptions options) : IEmailSender
 {
     public async Task SendAsync(EmailMessage message, CancellationToken ct = default)
@@ -56,7 +55,6 @@ public class SmtpEmailSender(EmailOptions options) : IEmailSender
     }
 }
 
-/// <summary>Where the app is publicly reachable, for links in emails.</summary>
 public class AppOptions
 {
     public const string Section = "App";

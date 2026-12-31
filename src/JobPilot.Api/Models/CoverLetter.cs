@@ -1,6 +1,5 @@
 namespace JobPilot.Api.Models;
 
-/// <summary>A saved cover letter draft for one application. The text can be edited after it's generated.</summary>
 public class CoverLetter
 {
     public int Id { get; set; }
