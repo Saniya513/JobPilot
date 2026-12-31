@@ -18,6 +18,7 @@
           --pine: #0f211d; --pine-2: #1a3530; --link: #7cc4b0; --good: #6cc08d; --warn: #e3a35a; --bad: #e07d6c; }
 }
 * { box-sizing: border-box; }
+html, body { overscroll-behavior-x: none; }
 body { margin: 0; font: 15px/1.5 "Plex", "Segoe UI", sans-serif; background: var(--paper); color: var(--ink); }
 a { color: var(--link); }
 button, .button, input, textarea, select { font: inherit; color: inherit; }
@@ -46,7 +47,7 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .user { color: var(--on-pine-muted); white-space: nowrap; font-size: 14px; }
 .user a { color: var(--on-pine); margin-left: 6px; }
 
-.pipeline { display: flex; margin: 18px 0 0; border-top: 1px solid #2d4d45; overflow-x: auto; }
+.pipeline { display: flex; margin: 18px 0 0; border-top: 1px solid #2d4d45; overflow-x: auto; overscroll-behavior-x: contain; }
 .pipeline .stat { padding: 12px 26px 14px 0; margin-right: 26px; border-right: 1px solid #2d4d45; white-space: nowrap; }
 .pipeline .stat:last-child { border-right: 0; }
 .pipeline b { font-family: var(--serif); font-weight: 600; font-size: 24px; line-height: 1.1; display: block; }
@@ -65,7 +66,7 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .welcome button { grid-row: 1 / span 2; grid-column: 2; }
 
 /* Board: five open stages plus one lane that stacks the closed ones, so everything fits without sideways scrolling */
-.board { display: grid; grid-template-columns: repeat(6, minmax(170px, 1fr)); gap: 14px; padding: 22px 28px 32px; overflow-x: auto; min-height: 60vh; }
+.board { display: grid; grid-template-columns: repeat(6, minmax(170px, 1fr)); gap: 14px; padding: 22px 28px 32px; overflow-x: auto; overscroll-behavior-x: contain; min-height: 60vh; }
 .lane { min-width: 0; background: var(--lane); border-radius: 4px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 240px; }
 .lane-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; margin: 2px 2px 4px; }
 .lane-head::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--stage); }
