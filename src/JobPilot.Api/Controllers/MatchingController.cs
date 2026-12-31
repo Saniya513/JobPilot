@@ -12,7 +12,6 @@ namespace JobPilot.Api.Controllers;
 [Authorize]
 public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, ICoverLetterWriter writer, ICurrentUser currentUser, TimeProvider clock) : ControllerBase
 {
-    // ---- Resumes ----
 
     [HttpGet("api/resumes")]
     public async Task<IEnumerable<ResumeDto>> ListResumes() =>
@@ -43,8 +42,6 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
         await db.SaveChangesAsync();
         return NoContent();
     }
-
-    // ---- Matching ----
 
     /// <summary>Score a saved resume against a saved application's job description, and keep the result.</summary>
     [HttpPost("api/applications/{applicationId:int}/match")]
@@ -92,8 +89,6 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
         var a = await matcher.AnalyzeAsync(req.ResumeText, req.JobDescription, ct);
         return new MatchResultDto(0, null, null, a.Score, a.MatchedSkills, a.MissingSkills, a.Suggestions, a.Summary, a.Provider, clock.GetUtcNow().UtcDateTime);
     }
-
-    // ---- Cover letters ----
 
     /// <summary>Draft a cover letter for this application from a saved resume. The draft is saved so you can edit it later.</summary>
     [HttpPost("api/applications/{applicationId:int}/cover-letter")]

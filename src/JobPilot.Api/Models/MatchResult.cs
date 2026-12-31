@@ -9,7 +9,6 @@ public class MatchResult
     public int? ResumeId { get; set; }
     public Resume? Resume { get; set; }
 
-    /// <summary>0 to 100.</summary>
     public int Score { get; set; }
     public List<string> MatchedSkills { get; set; } = new();
     public List<string> MissingSkills { get; set; } = new();

@@ -11,10 +11,8 @@ public class AiCacheEntry
     /// <summary>SHA-256 of task + model + inputs, hex encoded.</summary>
     public required string Key { get; set; }
 
-    /// <summary>What the answer is for, e.g. "match" or "job-import". Handy when reading the table.</summary>
     public required string Kind { get; set; }
 
-    /// <summary>The answer as JSON.</summary>
     public required string ResultJson { get; set; }
     public DateTime CreatedAt { get; set; }
 }

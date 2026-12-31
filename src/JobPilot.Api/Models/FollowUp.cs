@@ -1,6 +1,5 @@
 namespace JobPilot.Api.Models;
 
-/// <summary>A reminder to do something about an application, e.g. email the recruiter.</summary>
 public class FollowUp
 {
     public int Id { get; set; }

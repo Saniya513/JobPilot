@@ -31,7 +31,6 @@ builder.Services.AddSwaggerGen(o =>
     o.AddSecurityRequirement(new OpenApiSecurityRequirement { [bearer] = Array.Empty<string>() });
 });
 
-// ---- Accounts: JWT bearer tokens ----
 var jwt = builder.Configuration.GetSection(JwtOptions.Section).Get<JwtOptions>() ?? new JwtOptions();
 if (jwt.Key.Length < 32)
     throw new InvalidOperationException("Set Jwt:Key to a random secret of at least 32 characters (environment variable Jwt__Key).");
@@ -53,7 +52,6 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJw
 });
 builder.Services.AddAuthorization();
 
-// ---- Email (password reset links) ----
 // With Email:Host set, mail goes out over SMTP; without it, emails are written to the log so reset works locally.
 var email = builder.Configuration.GetSection(EmailOptions.Section).Get<EmailOptions>() ?? new EmailOptions();
 builder.Services.AddSingleton(email);
@@ -71,7 +69,6 @@ builder.Services.AddRateLimiter(o =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = authPerMinute, Window = TimeSpan.FromMinutes(1) }));
 });
 
-// ---- Import a job from its posting URL ----
 builder.Services.AddHttpClient<JobImporter>(c =>
 {
     c.Timeout = TimeSpan.FromSeconds(15);
