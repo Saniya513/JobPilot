@@ -135,7 +135,7 @@ function cardHtml(a) {
   if (a.bestMatchScore != null) chips.push(`<span class="chip ${scoreClass(a.bestMatchScore)}">Match ${a.bestMatchScore}%</span>`);
   if (a.nextFollowUpAt) {
     const due = dueState(a.nextFollowUpAt);
-    chips.push(`<span class="chip ${due === "overdue" ? "warn" : ""}">Follow up ${due === "today" ? "today" : fmtDue(a.nextFollowUpAt)}</span>`);
+    chips.push(`<span class="chip ${due === "overdue" ? "warn" : "followup"}">Follow up ${due === "today" ? "today" : fmtDue(a.nextFollowUpAt)}</span>`);
   }
   if (a.location) chips.push(`<span class="chip">${esc(a.location)}</span>`);
   return `<article class="card" draggable="true" data-id="${a.id}" tabindex="0">
@@ -530,6 +530,9 @@ function takeResetToken() {
   auth.clear();
   return true;
 }
+
+// Design preview: ?look=bold
+if (new URLSearchParams(location.search).get("look") === "bold") document.documentElement.dataset.look = "bold";
 
 function init() {
   $("#form-auth").onsubmit = submitAuth;
