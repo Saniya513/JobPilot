@@ -8,34 +8,52 @@
 </head>
 <body>
   <!-- Sign in / create account / forgot password / reset password. Shown until the browser has a valid session. -->
+  <!-- Sign in / create account / forgot password / reset password. Shown until the browser has a valid session. -->
   <section id="auth" class="auth" hidden>
-    <form id="form-auth" class="auth-card">
-      <div class="brand">JobPilot</div>
-      <p class="sub" id="auth-sub">Sign in to your job search.</p>
-      <label id="auth-name-row" hidden>Your name <input name="displayName" maxlength="100" autocomplete="name"></label>
-      <label id="auth-email-row">Email <input name="email" type="email" required autocomplete="email"></label>
-      <label id="auth-password-row"><span id="auth-password-label">Password</span> <input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
-      <p class="sub" id="auth-forgot-row"><a href="#" id="auth-forgot">Forgot password?</a></p>
-      <p class="error" id="auth-error"></p>
-      <p class="notice" id="auth-notice"></p>
-      <button type="submit" class="primary wide" id="auth-submit">Sign in</button>
-      <p class="sub center"><a href="#" id="auth-toggle">New here? Create an account</a></p>
-    </form>
+    <div class="auth-side">
+      <div class="wordmark">Job<i>Pilot</i></div>
+      <p>Every application, interview and follow-up in one place.</p>
+      <small>Track stages, score your resume against a posting, draft cover letters.</small>
+    </div>
+    <div class="auth-main">
+      <form id="form-auth" class="auth-card">
+        <h1 id="auth-title">Welcome back</h1>
+        <p class="sub" id="auth-sub">Sign in to your job search.</p>
+        <label id="auth-name-row" hidden>Your name <input name="displayName" maxlength="100" autocomplete="name"></label>
+        <label id="auth-email-row">Email <input name="email" type="email" required autocomplete="email"></label>
+        <label id="auth-password-row"><span id="auth-password-label">Password</span> <input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
+        <p class="sub" id="auth-forgot-row"><a href="#" id="auth-forgot">Forgot password?</a></p>
+        <p class="error" id="auth-error"></p>
+        <p class="notice" id="auth-notice"></p>
+        <button type="submit" class="primary wide" id="auth-submit">Sign in</button>
+        <p class="sub center"><a href="#" id="auth-toggle">New here? Create an account</a></p>
+      </form>
+    </div>
   </section>
 
   <div id="app" hidden>
-  <header class="topbar">
-    <div class="brand">JobPilot <span>job search tracker</span></div>
-    <input id="search" type="search" placeholder="Search company or role">
-    <div class="actions">
-      <button id="btn-resumes" class="ghost">Resumes</button>
-      <a class="ghost button" href="/swagger">API</a>
-      <button id="btn-new" class="primary">+ New application</button>
-      <span class="user"><span id="user-name"></span> <a href="#" id="btn-logout">Sign out</a></span>
+  <header class="masthead">
+    <div class="masthead-row">
+      <div class="wordmark">Job<i>Pilot</i></div>
+      <input id="search" type="search" placeholder="Search company or role" aria-label="Search applications">
+      <div class="actions">
+        <button id="btn-resumes" class="ghost">Resumes</button>
+        <button id="btn-new" class="primary">New application</button>
+        <span class="user"><span id="user-name"></span><a href="#" id="btn-logout">Sign out</a></span>
+      </div>
     </div>
+    <section id="stats" class="pipeline" aria-live="polite"></section>
   </header>
 
-  <section id="stats" class="stats" aria-live="polite"></section>
+  <section id="welcome" class="welcome" hidden>
+    <h2>Start with a job you're interested in</h2>
+    <ol>
+      <li><b>Add an application.</b> Paste the posting link and JobPilot fills in the details.</li>
+      <li><b>Save your resume</b> under Resumes.</li>
+      <li><b>Open the card</b> to score your resume against the job and draft a cover letter.</li>
+    </ol>
+    <button id="btn-welcome-new" class="primary">Add your first application</button>
+  </section>
   <section id="due" class="due" hidden></section>
   <main id="board" class="board" aria-label="Applications by stage"></main>
   </div>

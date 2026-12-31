@@ -1,4 +1,6 @@
 const STAGES = ["Saved", "Applied", "Screening", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
+const OPEN_STAGES = STAGES.slice(0, 5);
+const CLOSED_STAGES = STAGES.slice(5);
 const $ = (sel, root = document) => root.querySelector(sel);
 
 const state = { apps: [], resumes: [], search: "", openId: null, editingId: null, authMode: "signin", resetToken: null };
@@ -70,6 +72,7 @@ async function refresh() {
   const q = state.search ? `?search=${encodeURIComponent(state.search)}` : "";
   const [apps, stats, due] = await Promise.all([api(`/api/applications${q}`), api("/api/stats"), api("/api/followups/upcoming?days=7")]);
   state.apps = apps;
+  $("#welcome").hidden = stats.total > 0;
   renderStats(stats);
   renderDue(due);
   renderBoard();
@@ -82,13 +85,13 @@ async function loadResumes() {
 function renderStats(s) {
   const active = s.byStatus.Applied + s.byStatus.Screening + s.byStatus.Interviewing + s.byStatus.Offer;
   $("#stats").innerHTML = [
-    ["Total", s.total],
+    ["Tracked", s.total],
     ["In progress", active],
     ["Interviews", s.byStatus.Interviewing],
     ["Offers", s.byStatus.Offer + s.byStatus.Accepted],
     ["Response rate", `${Math.round(s.responseRate * 100)}%`],
-    ["Follow-ups overdue", s.overdueFollowUps],
-  ].map(([label, value]) => `<div class="stat"><b>${esc(value)}</b><small>${esc(label)}</small></div>`).join("");
+    ["Follow-ups overdue", s.overdueFollowUps, s.overdueFollowUps > 0],
+  ].map(([label, value, alert]) => `<div class="stat${alert ? " alert" : ""}"><b>${esc(value)}</b><small>${esc(label)}</small></div>`).join("");
 }
 
 function renderDue(items) {
@@ -98,15 +101,17 @@ function renderDue(items) {
     `<li><span class="${f.isOverdue ? "overdue" : ""}">${fmtDate(f.dueAt)}${f.isOverdue ? " (overdue)" : ""}</span> · ${esc(f.title)} · <a href="#" data-open="${f.applicationId}">${esc(f.company)}</a></li>`).join("")}</ul>`;
 }
 
+// Accepted, Rejected and Withdrawn share the last lane so all stages fit on one screen.
 function renderBoard() {
-  const board = $("#board");
-  board.innerHTML = STAGES.map((stage) => {
+  const lane = (stage) => {
     const cards = state.apps.filter((a) => a.status === stage);
-    return `<section class="column" data-stage="${stage}">
-      <h3>${stage}<span>${cards.length}</span></h3>
-      ${cards.map(cardHtml).join("") || `<div class="empty">Drop here</div>`}
+    return `<section class="lane" data-stage="${stage}">
+      <div class="lane-head">${stage}<span class="count">${cards.length}</span></div>
+      ${cards.map(cardHtml).join("") || (state.apps.length ? `<div class="lane-empty">None</div>` : "")}
     </section>`;
-  }).join("");
+  };
+  $("#board").innerHTML = OPEN_STAGES.map(lane).join("")
+    + `<div class="closed" aria-label="Closed">${CLOSED_STAGES.map(lane).join("")}</div>`;
 }
 
 function cardHtml(a) {
@@ -128,18 +133,18 @@ function setupDragAndDrop() {
     if (card) e.dataTransfer.setData("text/plain", card.dataset.id);
   });
   board.addEventListener("dragover", (e) => {
-    const col = e.target.closest(".column");
+    const col = e.target.closest(".lane");
     if (!col) return;
     e.preventDefault();
     board.querySelectorAll(".drop").forEach((c) => c !== col && c.classList.remove("drop"));
     col.classList.add("drop");
   });
   board.addEventListener("dragleave", (e) => {
-    const col = e.target.closest(".column");
+    const col = e.target.closest(".lane");
     if (col && !col.contains(e.relatedTarget)) col.classList.remove("drop");
   });
   board.addEventListener("drop", async (e) => {
-    const col = e.target.closest(".column");
+    const col = e.target.closest(".lane");
     if (!col) return;
     e.preventDefault();
     col.classList.remove("drop");
@@ -396,6 +401,7 @@ function setAuthMode(mode) {
     forgot: "Enter your email and we'll send you a link to choose a new password.",
     reset: "Choose a new password for your account.",
   }[mode];
+  $("#auth-title").textContent = { signin: "Welcome back", register: "Create your account", forgot: "Reset your password", reset: "Choose a new password" }[mode];
   $("#auth-toggle").textContent = mode === "signin" ? "New here? Create an account" : "Back to sign in";
   $("#auth-error").textContent = "";
   $("#auth-notice").textContent = "";
@@ -492,6 +498,7 @@ function init() {
   $("#btn-import").onclick = (e) => importJob(e.target);
   setupDragAndDrop();
   $("#btn-new").onclick = () => openAppForm(null);
+  $("#btn-welcome-new").onclick = () => openAppForm(null);
   $("#btn-resumes").onclick = openResumes;
   $("#d-close").onclick = closeDrawer;
   $("#form-app").onsubmit = saveAppForm;
