@@ -102,9 +102,15 @@ function renderStats(s) {
     ["Response rate", `${Math.round(s.responseRate * 100)}%`],
     ["Follow-ups overdue", s.overdueFollowUps, s.overdueFollowUps > 0],
   ].map(([label, value, alert]) => `<div class="stat${alert ? " alert" : ""}"><b>${esc(value)}</b><small>${esc(label)}</small></div>`).join("");
+  $("#summary-line").textContent = s.total === 0
+    ? "Nothing tracked yet."
+    : `${s.total} tracked, ${active} in progress${s.upcomingFollowUps ? `, ${s.upcomingFollowUps} follow-up${s.upcomingFollowUps === 1 ? "" : "s"} coming up` : ""}.`;
 }
 
 function renderDue(items) {
+  const urgent = items.filter((f) => f.isOverdue || f.isDueToday).length;
+  $("#followup-badge").hidden = urgent === 0;
+  $("#followup-badge").textContent = urgent;
   const el = $("#due");
   el.hidden = items.length === 0;
   el.innerHTML = `<strong>Follow-ups this week</strong><ul>${items.map((f) =>
@@ -389,6 +395,21 @@ function renderResumes() {
   }));
 }
 
+function toggleMenu(open) {
+  $("#account-menu").hidden = !open;
+  $("#account-btn").setAttribute("aria-expanded", String(open));
+}
+
+async function openFollowUps() {
+  const items = await api("/api/followups/upcoming?days=30").catch((err) => { toast(err.message); return null; });
+  if (!items) return;
+  $("#followup-list").innerHTML = items.map((f) => `<li>
+      <span><span class="${f.isOverdue ? "overdue" : ""}">${fmtDue(f.dueAt)}${f.isOverdue ? " (overdue)" : f.isDueToday ? " (today)" : ""}</span> · ${esc(f.title)}</span>
+      <a href="#" data-open="${f.applicationId}">${esc(f.company)}</a>
+    </li>`).join("") || `<li class="empty">No open follow-ups. Add one from an application's panel.</li>`;
+  $("#dlg-followups").showModal();
+}
+
 function showAuth() {
   $("#app").hidden = true;
   $("#drawer").hidden = true;
@@ -468,7 +489,10 @@ function signOut() {
 function showApp() {
   $("#auth").hidden = true;
   $("#app").hidden = false;
-  $("#user-name").textContent = session.user.displayName;
+  const name = session.user.displayName || session.user.email;
+  $("#user-name").textContent = name;
+  $("#user-email").textContent = session.user.email || "";
+  $("#account-btn").textContent = name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
   refresh().catch((err) => toast(err.message));
 }
 
@@ -507,16 +531,31 @@ function takeResetToken() {
   return true;
 }
 
+// Design preview: ?theme=a|b|c
+{
+  const theme = new URLSearchParams(location.search).get("theme");
+  if (theme && theme !== "a") document.documentElement.dataset.theme = theme;
+}
+
 function init() {
   $("#form-auth").onsubmit = submitAuth;
   $("#auth-toggle").onclick = (e) => { e.preventDefault(); state.resetToken = null; setAuthMode(state.authMode === "signin" ? "register" : "signin"); };
   $("#auth-forgot").onclick = (e) => { e.preventDefault(); setAuthMode("forgot"); };
-  $("#btn-logout").onclick = (e) => { e.preventDefault(); signOut(); };
+  $("#btn-logout").onclick = (e) => { e.preventDefault(); toggleMenu(false); signOut(); };
   $("#btn-import").onclick = (e) => importJob(e.target);
   setupDragAndDrop();
   $("#btn-new").onclick = () => openAppForm(null);
   $("#btn-welcome-new").onclick = () => openAppForm(null);
-  $("#btn-resumes").onclick = openResumes;
+  $("#nav-resumes").onclick = (e) => { e.preventDefault(); openResumes(); };
+  $("#menu-resumes").onclick = () => { toggleMenu(false); openResumes(); };
+  $("#nav-board").onclick = (e) => { e.preventDefault(); closeDrawer(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  $("#nav-followups").onclick = (e) => { e.preventDefault(); openFollowUps(); };
+  $("#account-btn").onclick = () => toggleMenu($("#account-menu").hidden);
+  document.addEventListener("click", (e) => { if (!e.target.closest(".account")) toggleMenu(false); });
+  $("#followup-list").addEventListener("click", (e) => {
+    const link = e.target.closest("[data-open]");
+    if (link) { e.preventDefault(); $("#dlg-followups").close(); openDrawer(Number(link.dataset.open)); }
+  });
   $("#d-close").onclick = closeDrawer;
   $("#form-app").onsubmit = saveAppForm;
   $("#form-resume").onsubmit = async (e) => {

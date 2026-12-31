@@ -11,7 +11,7 @@
   <!-- Sign in / create account / forgot password / reset password. Shown until the browser has a valid session. -->
   <section id="auth" class="auth" hidden>
     <div class="auth-side">
-      <div class="wordmark">Job<i>Pilot</i></div>
+      <div class="logo"><svg class="logo-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7"/><path d="M9 22 22 9M13 9h9v9" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span>JobPilot</span></div>
       <p>Every application, interview and follow-up in one place.</p>
       <small>Track stages, score your resume against a posting, draft cover letters.</small>
     </div>
@@ -32,18 +32,34 @@
   </section>
 
   <div id="app" hidden>
-  <header class="masthead">
-    <div class="masthead-row">
-      <div class="wordmark">Job<i>Pilot</i></div>
-      <input id="search" type="search" placeholder="Search company or role" aria-label="Search applications">
-      <div class="actions">
-        <button id="btn-resumes" class="ghost">Resumes</button>
-        <button id="btn-new" class="primary">New application</button>
-        <span class="user"><span id="user-name"></span><a href="#" id="btn-logout">Sign out</a></span>
+  <header class="site-header">
+    <div class="bar">
+      <a class="logo" href="/" aria-label="JobPilot home"><svg class="logo-mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7"/><path d="M9 22 22 9M13 9h9v9" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><span>JobPilot</span></a>
+      <nav class="nav" aria-label="Main">
+        <a href="#" class="active" aria-current="page" id="nav-board">Board</a>
+        <a href="#" id="nav-resumes">Resumes</a>
+        <a href="#" id="nav-followups">Follow-ups <span class="badge" id="followup-badge" hidden></span></a>
+      </nav>
+      <label class="search"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="m14 14 4 4"/></svg><input id="search" type="search" placeholder="Search company or role" aria-label="Search applications"></label>
+      <button id="btn-new" class="primary"><span aria-hidden="true">+</span> New application</button>
+      <div class="account">
+        <button id="account-btn" class="avatar" aria-haspopup="menu" aria-expanded="false" aria-label="Account"></button>
+        <div class="menu" id="account-menu" role="menu" hidden>
+          <div class="menu-head"><b id="user-name"></b><small id="user-email"></small></div>
+          <button role="menuitem" id="menu-resumes">Your resumes</button>
+          <button role="menuitem" id="btn-logout">Sign out</button>
+        </div>
       </div>
     </div>
-    <section id="stats" class="pipeline" aria-live="polite"></section>
   </header>
+
+  <section class="summary">
+    <div class="summary-head">
+      <h1>Applications</h1>
+      <p id="summary-line" class="sub"></p>
+    </div>
+    <div id="stats" class="stats" aria-live="polite"></div>
+  </section>
 
   <section id="welcome" class="welcome" hidden>
     <h2>Start with a job you're interested in</h2>
@@ -104,6 +120,15 @@
           <button type="submit" class="primary">Save resume</button>
         </div>
       </form>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-followups">
+    <div class="dlg-inner">
+      <h2>Follow-ups</h2>
+      <p class="sub">Open follow-ups for the next 30 days, and any that are overdue.</p>
+      <ul id="followup-list" class="list"></ul>
+      <div class="dlg-actions"><button type="button" class="ghost" data-close>Close</button></div>
     </div>
   </dialog>
 
