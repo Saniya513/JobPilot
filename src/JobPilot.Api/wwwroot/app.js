@@ -531,12 +531,6 @@ function takeResetToken() {
   return true;
 }
 
-// Design preview: ?theme=a|b|c
-{
-  const theme = new URLSearchParams(location.search).get("theme");
-  if (theme && theme !== "a") document.documentElement.dataset.theme = theme;
-}
-
 function init() {
   $("#form-auth").onsubmit = submitAuth;
   $("#auth-toggle").onclick = (e) => { e.preventDefault(); state.resetToken = null; setAuthMode(state.authMode === "signin" ? "register" : "signin"); };

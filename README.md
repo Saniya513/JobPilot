@@ -99,7 +99,7 @@ A few things worth pointing out:
 
 The full endpoint list is in Swagger.
 
-The board is plain HTML, CSS and JavaScript in `wwwroot`. Its fonts (IBM Plex Sans and IBM Plex Mono, under the SIL Open Font License) are kept in `wwwroot/fonts`, so nothing loads from outside.
+The board is plain HTML, CSS and JavaScript in `wwwroot`. Its font (IBM Plex Sans, under the SIL Open Font License) is kept in `wwwroot/fonts`, so nothing loads from outside.
 
 ## Known limitations
 
