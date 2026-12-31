@@ -35,6 +35,19 @@ public class JobPostingParserTests
         Assert.Equal("Build APIs in C#.\n\n• ASP.NET Core\n• SQL", job.JobDescription);
     }
 
+    [Theory]
+    [InlineData("BMOPLACE", "Our team in Toronto builds payment APIs.", "ON")]
+    [InlineData("TORONTO", "Our team in Toronto builds payment APIs.", "Toronto, ON")]
+    [InlineData("Mississauga", "Hybrid role.", "Mississauga, ON")]
+    public void Office_codes_are_not_shown_as_the_city(string locality, string description, string expected)
+    {
+        var html = """<script type="application/ld+json">{"@type":"JobPosting","title":"Dev","hiringOrganization":"BMO","description":"DESC","""
+            + """ "jobLocation":{"@type":"Place","address":{"addressLocality":"CITY","addressRegion":"ON","addressCountry":"CA"}}}</script>""";
+        html = html.Replace("DESC", description).Replace("CITY", locality);
+        var job = JobPostingParser.Parse(html, "https://x.example/");
+        Assert.Equal(expected, job.Location);
+    }
+
     [Fact]
     public void Remote_jobs_say_Remote()
     {

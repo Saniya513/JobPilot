@@ -155,7 +155,8 @@ public static partial class JobPostingParser
     private static ImportedJob FromJsonLd(JsonElement p, string url)
     {
         var company = Str(p, "hiringOrganization", "name") ?? Str(p, "hiringOrganization");
-        var location = Location(p);
+        var description = HtmlToText(Str(p, "description"));
+        var location = Location(p, description);
         decimal? min = null, max = null;
         if (p.TryGetProperty("baseSalary", out var salary) && salary.ValueKind == JsonValueKind.Object
             && salary.TryGetProperty("value", out var value))
@@ -168,10 +169,10 @@ public static partial class JobPostingParser
             else if (TryNum(value, out var single)) min = max = single;
         }
 
-        return new ImportedJob(Clean(company), Clean(Str(p, "title")), location, HtmlToText(Str(p, "description")), min, max, url, "json-ld");
+        return new ImportedJob(Clean(company), Clean(Str(p, "title")), location, description, min, max, url, "json-ld");
     }
 
-    private static string? Location(JsonElement p)
+    private static string? Location(JsonElement p, string? description)
     {
         if (p.TryGetProperty("jobLocationType", out var lt) && lt.ToString().Contains("TELECOMMUTE", StringComparison.OrdinalIgnoreCase))
             return "Remote";
@@ -179,9 +180,20 @@ public static partial class JobPostingParser
         if (loc.ValueKind == JsonValueKind.Array) loc = loc.EnumerateArray().FirstOrDefault();
         if (loc.ValueKind != JsonValueKind.Object || !loc.TryGetProperty("address", out var addr)) return null;
         if (addr.ValueKind == JsonValueKind.String) return Clean(addr.GetString());
-        var parts = new[] { Str(addr, "addressLocality"), Str(addr, "addressRegion") }.Where(s => !string.IsNullOrWhiteSpace(s));
+        var parts = new[] { City(Str(addr, "addressLocality"), description), Str(addr, "addressRegion") }.Where(s => !string.IsNullOrWhiteSpace(s));
         var text = string.Join(", ", parts);
         return text.Length > 0 ? text : Clean(Str(addr, "addressCountry"));
+    }
+
+    // Some career sites (Workday, for one) put an internal office code like "BMOPLACE" in addressLocality.
+    // An all-caps single word is kept only when the description also uses it as a word (so "TORONTO" becomes "Toronto").
+    private static string? City(string? locality, string? description)
+    {
+        locality = Clean(locality);
+        if (locality is null || !OfficeCodeRegex().IsMatch(locality)) return locality;
+        var asWord = new Regex($@"\b{Regex.Escape(locality)}\b", RegexOptions.IgnoreCase);
+        if (description is null || !asWord.IsMatch(description)) return null;
+        return char.ToUpperInvariant(locality[0]) + locality[1..].ToLowerInvariant();
     }
 
     private static ImportedJob FromMetaTags(string html, string url)
@@ -278,6 +290,9 @@ public static partial class JobPostingParser
 
     [GeneratedRegex(@"<script[^>]*type\s*=\s*[""']application/ld\+json[""'][^>]*>(.*?)</script>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex JsonLdRegex();
+
+    [GeneratedRegex(@"^[A-Z0-9_-]{4,}$")]
+    private static partial Regex OfficeCodeRegex();
 
     [GeneratedRegex(@"<title[^>]*>(.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex TitleRegex();
