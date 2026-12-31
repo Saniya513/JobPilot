@@ -101,6 +101,38 @@ public class ApiTests : IClassFixture<JobPilotFactory>
         Assert.DoesNotContain(upcoming, f => f.Id == later.Id);
     }
 
+    [Theory]
+    [InlineData("2026-12-31T15:52:00Z")] // 10:52 in Toronto
+    [InlineData("2027-01-01T04:30:00Z")] // 23:30 on Dec 31 in Toronto, already Jan 1 in UTC
+    public async Task A_follow_up_due_today_in_the_users_time_zone_is_not_overdue(string utcNow)
+    {
+        var saved = _factory.Clock.Now;
+        _factory.Clock.Now = DateTimeOffset.Parse(utcNow);
+        try
+        {
+            var http = await _factory.CreateSignedInClient();
+            http.DefaultRequestHeaders.Add("X-Time-Zone", "America/Toronto");
+            var app = (await (await http.PostAsJsonAsync("/api/applications", new CreateApplicationRequest("TodayCo", "Dev", null, null, null, null, null, null, null, null), Json))
+                .Content.ReadFromJsonAsync<ApplicationDetail>(Json))!;
+            async Task<FollowUpDto> Add(string title, string date) =>
+                (await (await http.PostAsJsonAsync($"/api/applications/{app.Id}/followups", new CreateFollowUpRequest(title, null, DateTime.Parse(date)), Json))
+                    .Content.ReadFromJsonAsync<FollowUpDto>(Json))!;
+
+            var today = await Add("Email the recruiter", "2026-12-31T00:00:00");
+            var yesterday = await Add("Send thank-you note", "2026-12-30T00:00:00");
+
+            Assert.True(today.IsDueToday);
+            Assert.False(today.IsOverdue);
+            Assert.True(yesterday.IsOverdue);
+
+            var stats = (await http.GetFromJsonAsync<PipelineStats>("/api/stats", Json))!;
+            Assert.Equal(1, stats.OverdueFollowUps);
+            var detail = (await http.GetFromJsonAsync<ApplicationDetail>($"/api/applications/{app.Id}", Json))!;
+            Assert.Equal(new[] { true, false }, detail.FollowUps.Select(f => f.IsOverdue));
+        }
+        finally { _factory.Clock.Now = saved; }
+    }
+
     [Fact]
     public async Task Matching_a_saved_resume_stores_the_result()
     {

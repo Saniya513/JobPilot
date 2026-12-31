@@ -87,6 +87,7 @@ builder.Services.AddHealthChecks();
 // SQLite by default; PostgreSQL when Database:Provider is "Postgres".
 builder.Services.AddJobPilotDatabase(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddScoped<UserToday>();
 
 // AI: use Claude when an API key is configured, otherwise offline fallbacks (keyword matcher, template letters).
 var matching = builder.Configuration.GetSection(MatchingOptions.Section).Get<MatchingOptions>() ?? new MatchingOptions();

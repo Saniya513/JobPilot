@@ -41,6 +41,7 @@ async function api(path, options = {}, retried = false) {
   const headers = {};
   if (options.body) headers["Content-Type"] = "application/json";
   if (session?.token) headers.Authorization = `Bearer ${session.token}`;
+  if (TIME_ZONE) headers["X-Time-Zone"] = TIME_ZONE; // so "overdue" follows the user's date, not the server's
   const res = await fetch(path, { ...options, headers, body: options.body ? JSON.stringify(options.body) : undefined });
   if (res.status === 401 && !path.startsWith("/api/auth/")) {
     if (!retried && await refreshSession()) return api(path, options, true);
@@ -57,6 +58,15 @@ async function api(path, options = {}, retried = false) {
 }
 
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const TIME_ZONE = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return null; } })();
+// Follow-ups are due on a date. The server stores that date at midnight UTC, so show it in UTC to keep the same day.
+const fmtDue = (d) => {
+  if (!d) return "";
+  const [y, m, day] = String(d).slice(0, 10).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, day)).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+};
+const localToday = () => { const n = new Date(); return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`; };
+const dueState = (d) => { const day = String(d).slice(0, 10), today = localToday(); return day < today ? "overdue" : day === today ? "today" : ""; };
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "");
 const scoreClass = (s) => (s >= 70 ? "good" : s >= 40 ? "warn" : "bad");
 
@@ -98,7 +108,7 @@ function renderDue(items) {
   const el = $("#due");
   el.hidden = items.length === 0;
   el.innerHTML = `<strong>Follow-ups this week</strong><ul>${items.map((f) =>
-    `<li><span class="${f.isOverdue ? "overdue" : ""}">${fmtDate(f.dueAt)}${f.isOverdue ? " (overdue)" : ""}</span> · ${esc(f.title)} · <a href="#" data-open="${f.applicationId}">${esc(f.company)}</a></li>`).join("")}</ul>`;
+    `<li><span class="${f.isOverdue ? "overdue" : ""}">${fmtDue(f.dueAt)}${f.isOverdue ? " (overdue)" : f.isDueToday ? " (today)" : ""}</span> · ${esc(f.title)} · <a href="#" data-open="${f.applicationId}">${esc(f.company)}</a></li>`).join("")}</ul>`;
 }
 
 // Accepted, Rejected and Withdrawn share the last lane so all stages fit on one screen.
@@ -117,7 +127,10 @@ function renderBoard() {
 function cardHtml(a) {
   const chips = [];
   if (a.bestMatchScore != null) chips.push(`<span class="chip ${scoreClass(a.bestMatchScore)}">Match ${a.bestMatchScore}%</span>`);
-  if (a.nextFollowUpAt) chips.push(`<span class="chip ${new Date(a.nextFollowUpAt) < new Date() ? "warn" : ""}">Follow up ${fmtDate(a.nextFollowUpAt)}</span>`);
+  if (a.nextFollowUpAt) {
+    const due = dueState(a.nextFollowUpAt);
+    chips.push(`<span class="chip ${due === "overdue" ? "warn" : ""}">Follow up ${due === "today" ? "today" : fmtDue(a.nextFollowUpAt)}</span>`);
+  }
   if (a.location) chips.push(`<span class="chip">${esc(a.location)}</span>`);
   return `<article class="card" draggable="true" data-id="${a.id}" tabindex="0">
     <div class="co">${esc(a.company)}</div>
@@ -197,12 +210,12 @@ async function openDrawer(id) {
 
     <h4>Follow-ups</h4>
     <ul class="list">${a.followUps.map((f) => `<li>
-        <span class="${f.isCompleted ? "done" : f.isOverdue ? "overdue" : ""}">${fmtDate(f.dueAt)} · ${esc(f.title)}</span>
+        <span class="${f.isCompleted ? "done" : f.isOverdue ? "overdue" : ""}">${fmtDue(f.dueAt)}${f.isOverdue ? " (overdue)" : f.isDueToday ? " (today)" : ""} · ${esc(f.title)}</span>
         ${f.isCompleted ? "" : `<button class="ghost" data-complete="${f.id}">Done</button>`}
       </li>`).join("") || `<li class="empty">No follow-ups yet</li>`}</ul>
     <form id="d-followup" class="row">
       <label>Reminder <input name="title" required maxlength="200" placeholder="Email the recruiter"></label>
-      <label>Due <input name="dueAt" type="date" required value="${new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10)}"></label>
+      <label>Due <input name="dueAt" type="date" required value="${(() => { const d = new Date(Date.now() + 7 * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })()}"></label>
       <button type="submit">Add</button>
     </form>
 
@@ -217,6 +230,7 @@ async function openDrawer(id) {
     ${matches.length > 1 ? `<p class="sub">Earlier scores: ${matches.slice(1).map((m) => `${m.score}% (${fmtDate(m.createdAt)})`).join(", ")}</p>` : ""}
 
     <h4>Cover letter</h4>
+    <p class="sub">A draft is only a starting point. Read every line, fix anything that isn't true, and add your own details before you send it.</p>
     <div class="row">
       <label>Tone <select id="d-tone"><option>professional</option><option>friendly</option><option>concise</option></select></label>
       <label>Your name <input id="d-name" maxlength="200" placeholder="Optional"></label>
@@ -242,7 +256,7 @@ async function openDrawer(id) {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      await api(`/api/applications/${id}/followups`, { method: "POST", body: { title: f.get("title"), dueAt: `${f.get("dueAt")}T09:00:00` } });
+      await api(`/api/applications/${id}/followups`, { method: "POST", body: { title: f.get("title"), dueAt: `${f.get("dueAt")}T00:00:00` } });
       await Promise.all([refresh(), openDrawer(id)]);
     } catch (err) { toast(err.message); }
   };
@@ -285,7 +299,7 @@ async function openDrawer(id) {
 
 function letterHtml(c) {
   return `<div class="result" data-letter="${c.id}">
-    <small class="sub">${esc(c.tone)} · by ${esc(c.provider)} · ${fmtDate(c.createdAt)}${c.updatedAt !== c.createdAt ? " · edited" : ""}</small>
+    <small class="sub">${esc(c.tone)} · ${providerLabel(c.provider)} · ${fmtDate(c.createdAt)}${c.updatedAt !== c.createdAt ? " · edited" : ""}</small>
     <textarea class="letter-edit" aria-label="Cover letter text">${esc(c.text)}</textarea>
     <div class="dlg-actions">
       <button class="ghost danger" data-action="delete">Delete</button>
@@ -295,10 +309,12 @@ function letterHtml(c) {
   </div>`;
 }
 
+const providerLabel = (p) => ({ template: "fill-in template, no AI", keyword: "keyword match, no AI", claude: "by Claude", ollama: "by local AI (Ollama)" }[p] ?? `by ${esc(p)}`);
+
 function matchHtml(m) {
   const list = (items) => items.map(esc).join(", ") || "none";
   return `<div class="result">
-    <span class="score ${scoreClass(m.score)}">${m.score}%</span> <small class="sub">by ${esc(m.provider)} · ${fmtDate(m.createdAt)}</small>
+    <span class="score ${scoreClass(m.score)}">${m.score}%</span> <small class="sub">${providerLabel(m.provider)} · ${fmtDate(m.createdAt)}</small>
     <p>${esc(m.summary)}</p>
     <p><b>Matched:</b> ${list(m.matchedSkills)}</p>
     <p><b>Missing:</b> ${list(m.missingSkills)}</p>
@@ -310,7 +326,8 @@ async function busy(button, fn) {
   const label = button.textContent;
   button.disabled = true;
   button.textContent = "Working…";
-  try { await fn(); } catch (err) { toast(err.message); } finally { button.disabled = false; button.textContent = label; }
+  const slow = setTimeout(() => (button.textContent = "Still working, local AI can take a minute…"), 6000);
+  try { await fn(); } catch (err) { toast(err.message); } finally { clearTimeout(slow); button.disabled = false; button.textContent = label; }
 }
 
 function closeDrawer() {

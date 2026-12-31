@@ -77,3 +77,46 @@ public class KeywordMatcherTests
         Assert.DoesNotContain("rough guide", full.Summary);
     }
 }
+
+public class TemplateCoverLetterTests
+{
+    private const string Resume = """
+        Saniya
+        saniya@example.com | Toronto
+        PROJECTS
+        - Built a money transfer REST API in C# and ASP.NET Core with xUnit tests and GitHub Actions
+        - Wrote a fraud alert service in Java and Spring Boot that checks each transfer
+        EXPERIENCE
+        SKILLS
+        C#, Java, SQL, Git, REST APIs, unit testing
+        • Presented weekly progress to the sales team and wrote clear handover notes for customers
+        """;
+
+    [Fact]
+    public void One_skill_reads_as_one_skill_and_stays_lower_case()
+    {
+        var letter = TemplateCoverLetterWriter.Draft(new("BMO", "Junior Developer", "Strong communication is a must.", "Good communication with customers in my sales job", null, "Saniya")).Text;
+        Assert.Contains("The posting asks for communication, which is something I have practised", letter);
+        Assert.DoesNotContain("these are skills", letter);
+    }
+
+    [Fact]
+    public void Quotes_resume_lines_that_show_the_skills_and_invents_nothing()
+    {
+        var letter = TemplateCoverLetterWriter.Draft(new("BMO", "Junior Developer",
+            "You will build REST APIs, write unit tests and use version control.", Resume, null, null)).Text;
+
+        Assert.Contains("• Built a money transfer REST API in C# and ASP.NET Core with xUnit tests and GitHub Actions.", letter);
+        Assert.DoesNotContain("fraud alert", letter); // no skill from the posting in that line
+        Assert.DoesNotContain("@example.com", letter);
+        Assert.DoesNotContain("• C#, Java", letter); // a skills list isn't an example
+        Assert.EndsWith("[Your name]", letter);
+    }
+
+    [Fact]
+    public void Concise_letters_leave_out_the_examples()
+    {
+        var letter = TemplateCoverLetterWriter.Draft(new("BMO", "Dev", "REST APIs", Resume, "concise", "S")).Text;
+        Assert.DoesNotContain("•", letter);
+    }
+}

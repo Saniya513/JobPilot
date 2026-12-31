@@ -105,6 +105,23 @@ public static class SkillCatalog
         ["Test-Driven Development"] = ["Unit Testing", "Testing & QA"],
     };
 
+    // General skills read better in lower case inside a sentence ("asks for testing and quality assurance").
+    private static readonly Dictionary<string, string> SentencePhrases = new()
+    {
+        ["Communication"] = "communication", ["Teamwork"] = "teamwork", ["Problem Solving"] = "problem solving",
+        ["Adaptability"] = "adaptability", ["Troubleshooting"] = "troubleshooting", ["Documentation"] = "documentation",
+        ["Testing & QA"] = "testing and quality assurance", ["Unit Testing"] = "unit testing",
+        ["Test-Driven Development"] = "test-driven development", ["Cloud Computing"] = "cloud computing",
+        ["Version Control"] = "version control", ["Application Integration"] = "application integration",
+        ["Software Development Lifecycle"] = "the software development lifecycle", ["Requirements Analysis"] = "requirements analysis",
+        ["Data Structures & Algorithms"] = "data structures and algorithms", ["Object-Oriented Programming"] = "object-oriented programming",
+        ["Design Patterns"] = "design patterns", ["Secure Coding"] = "secure coding", ["Microservices"] = "microservices",
+        ["Machine Learning"] = "machine learning", ["Agile"] = "Agile", ["REST APIs"] = "REST APIs",
+    };
+
+    /// <summary>How a skill reads in the middle of a sentence.</summary>
+    public static string Phrase(string skill) => SentencePhrases.TryGetValue(skill, out var phrase) ? phrase : skill;
+
     /// <summary>The skills in the text plus the ones they imply. Used for the resume side of a match.</summary>
     public static HashSet<string> ExtractWithImplied(string text)
     {
