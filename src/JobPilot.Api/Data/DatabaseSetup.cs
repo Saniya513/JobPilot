@@ -62,11 +62,15 @@ public static class DatabaseSetup
             Username = Uri.UnescapeDataString(userInfo[0]),
             Password = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : null,
         };
-        // Keep settings like ?sslmode=require from the URL.
+        // Keep settings like ?sslmode=require from the URL. libpq names such as channel_binding (in Neon's URLs)
+        // are "Channel Binding" to Npgsql; settings Npgsql doesn't know are skipped.
         foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             var kv = pair.Split('=', 2);
-            builder[Uri.UnescapeDataString(kv[0])] = kv.Length > 1 ? Uri.UnescapeDataString(kv[1]) : "";
+            var key = Uri.UnescapeDataString(kv[0]);
+            var val = kv.Length > 1 ? Uri.UnescapeDataString(kv[1]) : "";
+            if (builder.ContainsKey(key)) builder[key] = val;
+            else if (builder.ContainsKey(key.Replace('_', ' '))) builder[key.Replace('_', ' ')] = val;
         }
         return builder.ConnectionString;
     }

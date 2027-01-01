@@ -39,6 +39,16 @@ public class DatabaseSetupTests
     }
 
     [Fact]
+    public void Neon_urls_with_channel_binding_work()
+    {
+        var cs = new NpgsqlConnectionStringBuilder(DatabaseSetup.ToNpgsqlConnectionString(
+            "postgresql://neondb_owner:pw@ep-cool-1.us-east-2.aws.neon.tech/jobpilot?sslmode=require&channel_binding=require"));
+        Assert.Equal("ep-cool-1.us-east-2.aws.neon.tech", cs.Host);
+        Assert.Equal(SslMode.Require, cs.SslMode);
+        Assert.Equal(ChannelBinding.Require, cs.ChannelBinding);
+    }
+
+    [Fact]
     public void Normal_connection_strings_are_left_alone() =>
         Assert.Equal("Host=localhost;Database=jobpilot", DatabaseSetup.ToNpgsqlConnectionString("Host=localhost;Database=jobpilot"));
 }
