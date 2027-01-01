@@ -21,6 +21,8 @@ services:
       - key: Ollama__ApiKey    # your OpenRouter API key (sk-or-...)
         sync: false
       - key: Ollama__Model
-        value: google/gemma-4-26b-a4b-it:free
+        value: nvidia/nemotron-3-ultra-550b-a55b:free
+      - key: Ollama__FallbackModels  # tried in order when a free model is busy (OpenRouter does this in one request)
+        value: google/gemma-4-26b-a4b-it:free,openrouter/free
       - key: Ollama__TimeoutSeconds
         value: "90"
