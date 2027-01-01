@@ -1,6 +1,4 @@
 const STAGES = ["Saved", "Applied", "Screening", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
-const OPEN_STAGES = STAGES.slice(0, 5);
-const CLOSED_STAGES = STAGES.slice(5);
 const $ = (sel, root = document) => root.querySelector(sel);
 
 const state = { apps: [], resumes: [], resumeId: null, search: "", openId: null, editingId: null, authMode: "signin", resetToken: null };
@@ -126,8 +124,7 @@ function renderBoard() {
       ${cards.map(cardHtml).join("") || (state.apps.length ? `<div class="lane-empty">None</div>` : "")}
     </section>`;
   };
-  $("#board").innerHTML = OPEN_STAGES.map(lane).join("")
-    + `<div class="closed" aria-label="Closed">${CLOSED_STAGES.map(lane).join("")}</div>`;
+  $("#board").innerHTML = STAGES.map(lane).join("");
 }
 
 function cardHtml(a) {

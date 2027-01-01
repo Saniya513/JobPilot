@@ -79,14 +79,11 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .welcome ol b { color: var(--ink); font-weight: 500; }
 .welcome button { grid-row: 1 / span 2; grid-column: 2; }
 
-/* ---- Board: five open stages plus a lane that stacks the closed ones ---- */
-.board { display: grid; grid-template-columns: repeat(6, minmax(170px, 1fr)); gap: 16px; padding: 24px 32px 40px; overflow-x: auto; overscroll-behavior-x: contain; min-height: 60vh; }
+/* ---- Board: one column per stage. All eight fit from about 1500px wide; narrower screens scroll sideways ---- */
+.board { display: grid; grid-template-columns: repeat(8, minmax(168px, 1fr)); gap: 12px; padding: 24px 32px 40px; overflow-x: auto; overscroll-behavior-x: contain; min-height: 60vh; }
 .lane { min-width: 0; padding: 10px; border-radius: 8px; background: color-mix(in srgb, var(--stage) 8%, #ffffff); display: flex; flex-direction: column; gap: 8px; min-height: 240px; }
 .lane-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; margin: 2px 2px 4px; padding-bottom: 8px; border-bottom: 2px solid var(--stage); color: var(--stage); }
 .lane-head .count { margin-left: auto; font-family: var(--num); font-weight: 600; color: #ffffff; background: var(--stage); border-radius: 999px; min-width: 22px; text-align: center; font-size: 12px; line-height: 20px; padding: 0 6px; }
-.closed { display: flex; flex-direction: column; gap: 12px; }
-.closed .lane { min-height: 96px; flex: none; }
-.closed .lane:last-child { flex: 1; }
 .drop { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .lane-empty { color: var(--muted); font-size: 13px; padding: 4px 2px; }
 
@@ -161,6 +158,7 @@ textarea.letter-edit { min-height: 260px; margin-top: 8px; }
 .stat small { color: var(--header-muted); }
 .stat.alert b { color: #ffd2c2 !important; }
 .lane { background: color-mix(in srgb, var(--stage) 14%, #ffffff); }
+.lane[data-stage="Withdrawn"] { background: color-mix(in srgb, var(--stage) 24%, #ffffff); } /* the light grey would vanish into the page */
 .lane-head { background: var(--stage); color: #ffffff; border: 0; border-radius: 6px; padding: 7px 10px; margin: 0 0 4px; }
 .lane-head .count { background: rgba(255,255,255,.25); }
 .card { border-top: 3px solid var(--stage); }
