@@ -67,7 +67,7 @@ docker build -t jobpilot .
 docker run -p 8080:8080 -e Jwt__Key="$(openssl rand -base64 48)" -v jobpilot-data:/data jobpilot
 ```
 
-Deploying for free (Render + Neon, with Gemini for the AI) or to Azure is in [DEPLOY.md](DEPLOY.md).
+Deploying for free (Render + Neon, with OpenRouter's free models for the AI) or to Azure is in [DEPLOY.md](DEPLOY.md).
 
 ## Tests
 

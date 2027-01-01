@@ -15,14 +15,12 @@ services:
         value: Postgres
       - key: ConnectionStrings__JobPilot   # the Neon connection string (postgresql://...)
         sync: false
-      # AI: Google's free Gemini API through its OpenAI-compatible address. Leave the key empty for offline mode.
+      # AI: free models on OpenRouter through its OpenAI-compatible address. Leave the key empty for offline mode.
       - key: Ollama__BaseUrl
-        value: https://generativelanguage.googleapis.com/v1beta/openai/
-      - key: Ollama__ApiKey    # your Gemini API key from aistudio.google.com
+        value: https://openrouter.ai/api/v1
+      - key: Ollama__ApiKey    # your OpenRouter API key (sk-or-...)
         sync: false
       - key: Ollama__Model
-        value: gemini-3.8-flash
-      - key: Ollama__ReasoningEffort
-        value: low
+        value: google/gemma-4-26b-a4b-it:free
       - key: Ollama__TimeoutSeconds
         value: "90"

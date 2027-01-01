@@ -14,7 +14,7 @@ Set these in the host's dashboard as environment variables. Never commit them.
 | `Database__Provider` | `Postgres` (or `Sqlite`, the default) | For PostgreSQL |
 | `ConnectionStrings__JobPilot` | PostgreSQL: `Host=...;Database=...;Username=...;Password=...;SSL Mode=Require` or a `postgres://user:pass@host:5432/db` URL. SQLite: `Data Source=/data/jobpilot.db` | Yes for PostgreSQL |
 | `ANTHROPIC_API_KEY` | Your Claude API key | No. Without it, matching uses keywords, letters use a template, and import uses meta tags. |
-| `Ollama__BaseUrl`, `Ollama__Model` | A local Ollama (`http://localhost:11434`, `qwen2.5:7b`), or any OpenAI-compatible API such as Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`) | No |
+| `Ollama__BaseUrl`, `Ollama__Model` | A local Ollama (`http://localhost:11434`, `qwen2.5:7b`), or any OpenAI-compatible API such as OpenRouter (`https://openrouter.ai/api/v1`) | No |
 | `Ollama__ApiKey` | Only for an OpenAI-compatible API: its key. Leave empty for Ollama. | No |
 | `Ai__DailyLimitPerUser` | Claude calls per user per day (default `50`, `0` = no limit) | No |
 | `App__PublicUrl` | The app's address, e.g. `https://jobpilot.example.com`, used in password reset links | Only on hosts other than Render/Azure, which provide it automatically |
@@ -36,15 +36,17 @@ The app runs on Render's free plan and the database on Neon's free plan. Render'
 
 **AI key (optional, free)**
 
-1. Go to https://aistudio.google.com, sign in, and click **Get API key → Create API key**.
+1. Sign up at https://openrouter.ai and open **Keys → Create API Key** (it starts with `sk-or-`).
 
-Online, the "Ollama" settings point at Gemini's OpenAI-compatible address instead of a local Ollama: with `Ollama__ApiKey` set, the app calls `chat/completions` on `Ollama__BaseUrl` with that key. If Google renames the model, change `Ollama__Model`. Without a key, matching uses keywords and letters use the template.
+Online, the "Ollama" settings point at OpenRouter's OpenAI-compatible address instead of a local Ollama: with `Ollama__ApiKey` set, the app calls `chat/completions` on `Ollama__BaseUrl` with that key. The model is `google/gemma-4-26b-a4b-it:free`, which supports structured output. Free models come and go; if it disappears, pick another `:free` model from https://openrouter.ai/collections/free-models and change `Ollama__Model`. Without a key, matching uses keywords and letters use the template.
+
+Free models allow 50 requests a day per OpenRouter account ([FAQ](https://openrouter.ai/docs/faq)). After that the app falls back to keyword matching and the template letter. Providers of free models may keep or train on prompts, so the demo page should use sample resumes, not real ones. If requests fail with "No endpoints found matching your data policy", allow free endpoints at https://openrouter.ai/settings/privacy.
 
 **App (Render)**
 
 1. Sign up at https://render.com with GitHub.
 2. **New + → Blueprint**, pick the `JobPilot` repository, and click **Apply**.
-3. Render asks for `ConnectionStrings__JobPilot` (the Neon string) and `Ollama__ApiKey` (the Gemini key, or leave empty).
+3. Render asks for `ConnectionStrings__JobPilot` (the Neon string) and `Ollama__ApiKey` (the OpenRouter key, or leave empty).
 4. Wait for the first deploy (a few minutes), then open `https://jobpilot-xxxx.onrender.com`.
 
 Every push to `main` redeploys automatically. The free app sleeps after 15 minutes without visits, and the first visit after that takes about a minute.
