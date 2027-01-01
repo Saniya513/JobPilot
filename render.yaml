@@ -1,5 +1,5 @@
-# Render Blueprint: one click creates the web app and a PostgreSQL database and wires them together.
-# In the Render dashboard: New + > Blueprint > pick this repo. See DEPLOY.md.
+# Render Blueprint: the free web app. The database is on Neon (free, doesn't expire). See DEPLOY.md.
+# In the Render dashboard: New + > Blueprint > pick this repo. Render asks for the values marked sync: false.
 services:
   - type: web
     name: jobpilot
@@ -13,23 +13,16 @@ services:
         generateValue: true
       - key: Database__Provider
         value: Postgres
-      - key: ConnectionStrings__JobPilot
-        fromDatabase:
-          name: jobpilot-db
-          property: connectionString
-      - key: ANTHROPIC_API_KEY # optional: Render asks you for it during setup; leave empty for offline mode
+      - key: ConnectionStrings__JobPilot   # the Neon connection string (postgresql://...)
         sync: false
-      - key: Email__Host       # optional SMTP settings for password reset emails
+      # AI: Google's free Gemini API through its OpenAI-compatible address. Leave the key empty for offline mode.
+      - key: Ollama__BaseUrl
+        value: https://generativelanguage.googleapis.com/v1beta/openai/
+      - key: Ollama__ApiKey    # your Gemini API key from aistudio.google.com
         sync: false
-      - key: Email__Username
-        sync: false
-      - key: Email__Password
-        sync: false
-      - key: Email__From
-        sync: false
-
-databases:
-  - name: jobpilot-db
-    plan: free                 # free Render databases expire after 30 days; pick a paid plan to keep data
-    databaseName: jobpilot
-    user: jobpilot
+      - key: Ollama__Model
+        value: gemini-3.8-flash
+      - key: Ollama__ReasoningEffort
+        value: low
+      - key: Ollama__TimeoutSeconds
+        value: "90"

@@ -8,6 +8,7 @@ namespace JobPilot.Api.Services;
 /// <summary>
 /// A local model served by Ollama (https://ollama.com), free and on your own computer.
 /// Used for resume matching and cover letters when Ollama:BaseUrl is set and there's no Claude key.
+/// With an ApiKey, the same code talks to a hosted OpenAI-compatible API instead (the online demo uses Gemini's free tier).
 /// </summary>
 public class OllamaOptions
 {
@@ -20,20 +21,31 @@ public class OllamaOptions
     public int TimeoutSeconds { get; set; } = 300;
     /// <summary>Tokens of context. Resume + posting + answer need about 4,000; Ollama's default is smaller.</summary>
     public int ContextLength { get; set; } = 8192;
+    /// <summary>
+    /// Set for a hosted OpenAI-compatible API, such as https://generativelanguage.googleapis.com/v1beta/openai/.
+    /// Then requests go to BaseUrl + chat/completions with this key. Empty means Ollama's own /api/chat.
+    /// </summary>
+    public string ApiKey { get; set; } = "";
+    /// <summary>Only sent to OpenAI-compatible APIs, for models that think first (Gemini): "low" keeps it short.</summary>
+    public string ReasoningEffort { get; set; } = "";
 
+    public bool OpenAiCompatible => !string.IsNullOrWhiteSpace(ApiKey);
     public bool Enabled => !string.IsNullOrWhiteSpace(BaseUrl);
 }
 
-/// <summary>Calls Ollama's /api/chat endpoint without streaming.</summary>
+/// <summary>Calls Ollama's /api/chat endpoint (or an OpenAI-compatible chat/completions one) without streaming.</summary>
 public class OllamaClient(HttpClient http, OllamaOptions options)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     public string Model => options.Model;
+    /// <summary>Shown on the card: "ollama" on your own computer, "hosted-ai" for an online API.</summary>
+    public string Provider => options.OpenAiCompatible ? "hosted-ai" : OllamaResumeMatcher.ProviderName;
 
     /// <param name="format">A JSON schema the answer must follow, or null for plain text.</param>
     public async Task<string> ChatAsync(string system, string user, object? format, CancellationToken ct = default)
     {
+        if (options.OpenAiCompatible) return await OpenAiChatAsync(system, user, format, ct);
         var request = new
         {
             model = options.Model,
@@ -52,6 +64,32 @@ public class OllamaClient(HttpClient http, OllamaOptions options)
         return answer?.Message?.Content?.Trim() ?? "";
     }
 
+    private async Task<string> OpenAiChatAsync(string system, string user, object? format, CancellationToken ct)
+    {
+        var request = new
+        {
+            model = options.Model,
+            temperature = 0.2,
+            reasoning_effort = string.IsNullOrWhiteSpace(options.ReasoningEffort) ? null : options.ReasoningEffort,
+            response_format = format is null ? null : new { type = "json_schema", json_schema = new { name = "answer", schema = format } },
+            messages = new[] { new { role = "system", content = system }, new { role = "user", content = user } },
+        };
+        using var message = new HttpRequestMessage(HttpMethod.Post, "chat/completions") { Content = JsonContent.Create(request, options: Json) };
+        message.Headers.Authorization = new("Bearer", options.ApiKey);
+        using var response = await http.SendAsync(message, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            throw new HttpRequestException($"The AI service answered {(int)response.StatusCode}: {body[..Math.Min(body.Length, 300)]}");
+        }
+        var answer = await response.Content.ReadFromJsonAsync<OpenAiResponse>(Json, ct);
+        var text = answer?.Choices?.FirstOrDefault()?.Message?.Content?.Trim() ?? "";
+        // Some models wrap JSON in a ```json fence even when asked for JSON only.
+        return format is null ? text : Regex.Replace(text, @"^```(?:json)?\s*|\s*```$", "");
+    }
+
+    private record OpenAiResponse(List<OpenAiChoice>? Choices);
+    private record OpenAiChoice(ChatMessage? Message);
     private record ChatResponse(ChatMessage? Message);
     private record ChatMessage(string? Role, string? Content);
 }
@@ -130,7 +168,7 @@ public partial class OllamaResumeMatcher(OllamaClient ollama, AiResultCache cach
             var matched = requirements.Where(r => r.Status != "missing").Select(r => r.Name!).Take(12).ToList();
             var missing = requirements.Where(r => r.Status == "missing").OrderByDescending(r => r.MustHave).Select(r => r.Name!).Take(10).ToList();
             var result = new MatchAnalysis(Score(requirements), matched, missing,
-                Clean(parsed.Suggestions, 4), parsed.Summary.Trim(), ProviderName);
+                Clean(parsed.Suggestions, 4), parsed.Summary.Trim(), ollama.Provider);
             await cache.SetAsync(key, "match", result, ct);
             return result;
         }
@@ -281,7 +319,7 @@ public partial class OllamaCoverLetterWriter(OllamaClient ollama, ILogger<Ollama
                 logger.LogWarning("Ollama returned a letter that was too short; using the template instead");
                 return TemplateCoverLetterWriter.Draft(input);
             }
-            return new CoverLetterDraft(text, ProviderName);
+            return new CoverLetterDraft(text, ollama.Provider);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

@@ -359,7 +359,7 @@ function letterHtml(c) {
   </div>`;
 }
 
-const providerLabel = (p) => ({ template: "fill-in template, no AI", keyword: "keyword match, no AI", claude: "by Claude", ollama: "by local AI (Ollama)" }[p] ?? `by ${esc(p)}`);
+const providerLabel = (p) => ({ template: "fill-in template, no AI", keyword: "keyword match, no AI", claude: "by Claude", ollama: "by local AI (Ollama)", "hosted-ai": "by AI" }[p] ?? `by ${esc(p)}`);
 
 function matchHtml(m) {
   const list = (items) => items.map(esc).join(", ") || "none";

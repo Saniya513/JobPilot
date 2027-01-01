@@ -2,7 +2,7 @@
 
 JobPilot is one ASP.NET Core app (API + board) plus a database. Online, use **PostgreSQL**: hosting providers manage it for you, it survives redeploys, and more than one copy of the app can share it. SQLite still works on any host that keeps a file on disk between restarts.
 
-There are two setups in the repo: **Render** (one click, free to try) and **Azure App Service** (free with Azure for Students).
+There are two setups in the repo: **Render + Neon** (free) and **Azure App Service** (free with Azure for Students).
 
 ## Settings
 
@@ -14,6 +14,8 @@ Set these in the host's dashboard as environment variables. Never commit them.
 | `Database__Provider` | `Postgres` (or `Sqlite`, the default) | For PostgreSQL |
 | `ConnectionStrings__JobPilot` | PostgreSQL: `Host=...;Database=...;Username=...;Password=...;SSL Mode=Require` or a `postgres://user:pass@host:5432/db` URL. SQLite: `Data Source=/data/jobpilot.db` | Yes for PostgreSQL |
 | `ANTHROPIC_API_KEY` | Your Claude API key | No. Without it, matching uses keywords, letters use a template, and import uses meta tags. |
+| `Ollama__BaseUrl`, `Ollama__Model` | A local Ollama (`http://localhost:11434`, `qwen2.5:7b`), or any OpenAI-compatible API such as Gemini (`https://generativelanguage.googleapis.com/v1beta/openai/`) | No |
+| `Ollama__ApiKey` | Only for an OpenAI-compatible API: its key. Leave empty for Ollama. | No |
 | `Ai__DailyLimitPerUser` | Claude calls per user per day (default `50`, `0` = no limit) | No |
 | `App__PublicUrl` | The app's address, e.g. `https://jobpilot.example.com`, used in password reset links | Only on hosts other than Render/Azure, which provide it automatically |
 | `Email__Host`, `Email__Port`, `Email__Username`, `Email__Password`, `Email__From` | Any SMTP service (SendGrid, Brevo, Mailgun, Gmail app password). Port `587` is usual. | No. Without them, reset emails are only written to the log. |
@@ -22,16 +24,30 @@ The `__` (two underscores) is how .NET reads nested settings from environment va
 
 The app creates and updates its tables itself on startup. Health check URL for any host: `/health` (returns `Healthy`).
 
-## Option 1: Render (one click, app + PostgreSQL)
+## Option 1: Render + Neon (free, no card)
 
-The repo has a `render.yaml` **Blueprint** that creates the web app (from the `Dockerfile`) and a PostgreSQL database, and connects them. It also generates `Jwt__Key` for you.
+The app runs on Render's free plan and the database on Neon's free plan. Render's own free databases are deleted after 30 days; Neon's free ones don't expire.
 
-1. Sign up at https://render.com with your GitHub account.
+**Database (Neon)**
+
+1. Sign up at https://neon.com with GitHub.
+2. Create a project named `jobpilot`, database name `jobpilot`.
+3. Click **Connect**, turn **Connection pooling** off, and copy the connection string (`postgresql://...neon.tech/jobpilot?sslmode=require&channel_binding=require`).
+
+**AI key (optional, free)**
+
+1. Go to https://aistudio.google.com, sign in, and click **Get API key → Create API key**.
+
+Online, the "Ollama" settings point at Gemini's OpenAI-compatible address instead of a local Ollama: with `Ollama__ApiKey` set, the app calls `chat/completions` on `Ollama__BaseUrl` with that key. If Google renames the model, change `Ollama__Model`. Without a key, matching uses keywords and letters use the template.
+
+**App (Render)**
+
+1. Sign up at https://render.com with GitHub.
 2. **New + → Blueprint**, pick the `JobPilot` repository, and click **Apply**.
-3. Render asks for the values marked `sync: false`: paste your `ANTHROPIC_API_KEY` (or leave it empty), and the `Email__*` values if you have an SMTP service (or leave them empty).
+3. Render asks for `ConnectionStrings__JobPilot` (the Neon string) and `Ollama__ApiKey` (the Gemini key, or leave empty).
 4. Wait for the first deploy (a few minutes), then open `https://jobpilot-xxxx.onrender.com`.
 
-Every push to `main` redeploys automatically. Free plan notes: the app sleeps after 15 minutes without visits (the first visit after that takes about a minute), and **free Render databases expire after 30 days**. That's fine for a demo; to keep it running longer, upgrade the database to the smallest paid plan, or use a free external PostgreSQL such as Neon and put its connection string in `ConnectionStrings__JobPilot`.
+Every push to `main` redeploys automatically. The free app sleeps after 15 minutes without visits, and the first visit after that takes about a minute.
 
 ## Option 2: Azure App Service
 
