@@ -78,6 +78,15 @@ public class HostedAiTests(HostedAiFactory factory) : IClassFixture<HostedAiFact
         Assert.Equal("json_schema", body["response_format"]!["type"]!.GetValue<string>());
         Assert.Equal("object", body["response_format"]!["json_schema"]!["schema"]!["type"]!.GetValue<string>());
         Assert.Null(body["stream"]);
+        Assert.Null(body["models"]); // no fallbacks configured
+    }
+
+    [Fact]
+    public void Fallback_models_are_sent_as_one_list_with_the_main_model_first()
+    {
+        var options = new OllamaOptions { Model = "a:free", FallbackModels = " b:free, openrouter/free ,a:free" };
+        Assert.Equal(new[] { "a:free", "b:free", "openrouter/free" }, options.ModelList);
+        Assert.Equal(new[] { "a:free" }, new OllamaOptions { Model = "a:free" }.ModelList);
     }
 
     [Fact]
@@ -97,5 +106,36 @@ public class HostedAiTests(HostedAiFactory factory) : IClassFixture<HostedAiFact
         Assert.Equal("hosted-ai", letter.Provider);
         Assert.Contains("Java REST API", letter.Text);
         Assert.Null(factory.Api.Requests.Last().Body["response_format"]);
+    }
+}
+
+public class HostedAiFallbackFactory : HostedAiFactory
+{
+    protected override void ConfigureSettings(IWebHostBuilder builder)
+    {
+        base.ConfigureSettings(builder);
+        builder.UseSetting("Ollama:FallbackModels", "backup-one:free,openrouter/free");
+    }
+}
+
+public class HostedAiFallbackTests(HostedAiFallbackFactory factory) : IClassFixture<HostedAiFallbackFactory>
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+
+    [Fact]
+    public async Task The_request_carries_the_fallback_list()
+    {
+        factory.Api.Reply = "Dear Hiring Manager,\n\nI am applying for the Junior Java Developer role at Maple Tech. In school I built a Java REST API with SQL storage and tests, and I would like to bring that to your team.\n\nSincerely,\nSaniya";
+        var http = await factory.CreateSignedInClient();
+        var app = (await (await http.PostAsJsonAsync("/api/applications",
+            new CreateApplicationRequest("Maple Tech", "Junior Java Developer", null, null, "Java and SQL", null, null, null, null, null), Json))
+            .Content.ReadFromJsonAsync<ApplicationDetail>(Json))!;
+        var resume = (await (await http.PostAsJsonAsync("/api/resumes", new CreateResumeRequest("Resume", "Built a Java REST API"), Json))
+            .Content.ReadFromJsonAsync<ResumeDto>(Json))!;
+
+        await http.PostAsJsonAsync($"/api/applications/{app.Id}/cover-letter", new CoverLetterRequest(resume.Id, null, "Saniya"), Json);
+
+        var models = factory.Api.Requests.Last().Body["models"]!.AsArray().Select(m => m!.GetValue<string>());
+        Assert.Equal(new[] { "gemini-test", "backup-one:free", "openrouter/free" }, models);
     }
 }

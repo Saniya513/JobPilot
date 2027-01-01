@@ -28,6 +28,15 @@ public class OllamaOptions
     public string ApiKey { get; set; } = "";
     /// <summary>Only sent to OpenAI-compatible APIs, for models that think first: "low" keeps it short.</summary>
     public string ReasoningEffort { get; set; } = "";
+    /// <summary>
+    /// Comma-separated models to try when the main one is busy or down. Sent as OpenRouter's "models" list, so
+    /// OpenRouter moves to the next one itself within the same request. Only used with an ApiKey.
+    /// </summary>
+    public string FallbackModels { get; set; } = "";
+
+    public string[] ModelList => new[] { Model }
+        .Concat(FallbackModels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        .Distinct().ToArray();
 
     public bool OpenAiCompatible => !string.IsNullOrWhiteSpace(ApiKey);
     public bool Enabled => !string.IsNullOrWhiteSpace(BaseUrl);
@@ -69,6 +78,7 @@ public class OllamaClient(HttpClient http, OllamaOptions options)
         var request = new
         {
             model = options.Model,
+            models = options.ModelList.Length > 1 ? options.ModelList : null,
             temperature = 0.2,
             reasoning_effort = string.IsNullOrWhiteSpace(options.ReasoningEffort) ? null : options.ReasoningEffort,
             response_format = format is null ? null : new { type = "json_schema", json_schema = new { name = "answer", schema = format } },

@@ -16,6 +16,7 @@ Set these in the host's dashboard as environment variables. Never commit them.
 | `ANTHROPIC_API_KEY` | Your Claude API key | No. Without it, matching uses keywords, letters use a template, and import uses meta tags. |
 | `Ollama__BaseUrl`, `Ollama__Model` | A local Ollama (`http://localhost:11434`, `qwen2.5:7b`), or any OpenAI-compatible API such as OpenRouter (`https://openrouter.ai/api/v1`) | No |
 | `Ollama__ApiKey` | Only for an OpenAI-compatible API: its key. Leave empty for Ollama. | No |
+| `Ollama__FallbackModels` | Only with an API key: comma-separated models to try when the main one is busy (OpenRouter's `models` list) | No |
 | `Ai__DailyLimitPerUser` | Claude calls per user per day (default `50`, `0` = no limit) | No |
 | `App__PublicUrl` | The app's address, e.g. `https://jobpilot.example.com`, used in password reset links | Only on hosts other than Render/Azure, which provide it automatically |
 | `Email__Host`, `Email__Port`, `Email__Username`, `Email__Password`, `Email__From` | Any SMTP service (SendGrid, Brevo, Mailgun, Gmail app password). Port `587` is usual. | No. Without them, reset emails are only written to the log. |
@@ -38,7 +39,7 @@ The app runs on Render's free plan and the database on Neon's free plan. Render'
 
 1. Sign up at https://openrouter.ai and open **Keys → Create API Key** (it starts with `sk-or-`).
 
-Online, the "Ollama" settings point at OpenRouter's OpenAI-compatible address instead of a local Ollama: with `Ollama__ApiKey` set, the app calls `chat/completions` on `Ollama__BaseUrl` with that key. The model is `google/gemma-4-26b-a4b-it:free`, which supports structured output. Free models come and go; if it disappears, pick another `:free` model from https://openrouter.ai/collections/free-models and change `Ollama__Model`. Without a key, matching uses keywords and letters use the template.
+Online, the "Ollama" settings point at OpenRouter's OpenAI-compatible address instead of a local Ollama: with `Ollama__ApiKey` set, the app calls `chat/completions` on `Ollama__BaseUrl` with that key. The model is `nvidia/nemotron-3-ultra-550b-a55b:free`. Free models are often busy for everyone (a 429 "temporarily rate-limited upstream" in the log), so `Ollama__FallbackModels` lists more to try: `google/gemma-4-26b-a4b-it:free`, then `openrouter/free`, which picks any free model that works. The app sends them as OpenRouter's `models` list, so OpenRouter moves down the list itself within one request. Free models come and go; if one disappears, pick another `:free` model from https://openrouter.ai/collections/free-models. Without a key, matching uses keywords and letters use the template.
 
 Free models allow 50 requests a day per OpenRouter account ([FAQ](https://openrouter.ai/docs/faq)). After that the app falls back to keyword matching and the template letter. Providers of free models may keep or train on prompts, so the demo page should use sample resumes, not real ones. If requests fail with "No endpoints found matching your data policy", allow free endpoints at https://openrouter.ai/settings/privacy.
 
