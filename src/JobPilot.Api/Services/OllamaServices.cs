@@ -61,7 +61,7 @@ public class OllamaClient(HttpClient http, OllamaOptions options)
 /// the keyword matcher is used whenever it's missing or broken. Answers are saved, so the same resume and job
 /// are only scored once.
 /// </summary>
-public class OllamaResumeMatcher(OllamaClient ollama, AiResultCache cache, ILogger<OllamaResumeMatcher> logger) : IResumeMatcher
+public partial class OllamaResumeMatcher(OllamaClient ollama, AiResultCache cache, ILogger<OllamaResumeMatcher> logger) : IResumeMatcher
 {
     public const string ProviderName = "ollama";
 
@@ -69,7 +69,9 @@ public class OllamaResumeMatcher(OllamaClient ollama, AiResultCache cache, ILogg
     // score and a missing must-have (like "2+ years of experience") always pulls it down.
     private const string SystemPrompt = """
         You help a job seeker see how well their resume fits a job posting.
-        List the posting's requirements (at most 12). For each one give:
+        List the posting's requirements (at most 12), starting with each programming language, framework, database
+        and tool it names, then years of experience, then other skills. Leave out duties ("analyze applications",
+        "conduct testing"): only list what a candidate must have. For each one give:
         - name: a short label of 1 to 4 words, like "Java", "REST APIs", "2+ years experience" or "Communication".
           Never copy a whole sentence from the posting.
         - mustHave: true if the posting says it is required, false if it is a plus, preferred or nice to have.
@@ -111,24 +113,21 @@ public class OllamaResumeMatcher(OllamaClient ollama, AiResultCache cache, ILogg
 
     public async Task<MatchAnalysis> AnalyzeAsync(string resumeText, string jobDescription, CancellationToken ct = default)
     {
-        // "v2": results from the old prompt, where the model picked the score itself, aren't reused.
-        var key = AiResultCache.Key("match", "ollama-v2:" + ollama.Model, resumeText, jobDescription);
+        // "v3": results from older versions (model-picked scores, sentence labels) aren't reused.
+        var key = AiResultCache.Key("match", "ollama-v3:" + ollama.Model, resumeText, jobDescription);
         if (await cache.GetAsync<MatchAnalysis>(key, ct) is { } saved) return saved;
         try
         {
             var json = await ollama.ChatAsync(SystemPrompt,
                 $"<job_posting>\n{jobDescription}\n</job_posting>\n\n<resume>\n{resumeText}\n</resume>", Schema, ct);
             var parsed = JsonSerializer.Deserialize<Answer>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            var requirements = (parsed?.Requirements ?? new())
-                .Where(r => !string.IsNullOrWhiteSpace(r.Name))
-                .Select(r => r with { Name = ShortName(r.Name!), Status = (r.Status ?? "missing").Trim().ToLowerInvariant() })
-                .DistinctBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
-                .Take(12)
-                .ToList();
-            if (parsed is null || requirements.Count == 0 || string.IsNullOrWhiteSpace(parsed.Summary))
-                throw new JsonException("The model's answer was missing requirements or a summary");
+            if (parsed is null || string.IsNullOrWhiteSpace(parsed.Summary))
+                throw new JsonException("The model's answer was missing a summary");
+            var requirements = Combine(parsed.Requirements ?? new(), resumeText, jobDescription);
+            if (requirements.Count == 0)
+                throw new JsonException("No requirements were found");
 
-            var matched = requirements.Where(r => r.Status != "missing").Select(r => r.Name!).Take(10).ToList();
+            var matched = requirements.Where(r => r.Status != "missing").Select(r => r.Name!).Take(12).ToList();
             var missing = requirements.Where(r => r.Status == "missing").OrderByDescending(r => r.MustHave).Select(r => r.Name!).Take(10).ToList();
             var result = new MatchAnalysis(Score(requirements), matched, missing,
                 Clean(parsed.Suggestions, 4), parsed.Summary.Trim(), ProviderName);
@@ -161,14 +160,74 @@ public class OllamaResumeMatcher(OllamaClient ollama, AiResultCache cache, ILogg
         return Math.Min(score, cap);
     }
 
-    /// <summary>Keeps skill labels short even when the model copies a sentence from the posting.</summary>
-    private static string ShortName(string name)
+    /// <summary>
+    /// A small local model often copies whole duty sentences from the posting and skips the actual tech skills.
+    /// So the concrete skills come from the skill list (the same one the keyword matcher uses) and are checked against
+    /// the resume directly. The model's own items are kept only when they can be given a short label (years of
+    /// experience, a soft skill, or a name of up to four words); duty sentences like "Operate with a limited level of
+    /// direct supervision" are left out, since they aren't requirements the resume can show.
+    /// </summary>
+    public static List<Requirement> Combine(List<Requirement> fromModel, string resumeText, string jobDescription)
     {
-        name = name.Trim().TrimEnd('.');
-        if (name.Length <= 40) return name;
-        var cut = name.LastIndexOf(' ', 40);
-        return name[..(cut > 20 ? cut : 40)].TrimEnd(',', ' ') + "…";
+        var have = SkillCatalog.ExtractWithImplied(resumeText);
+        var skills = SkillCatalog.Extract(jobDescription)
+            .ToDictionary(k => k, k => new Requirement(k, false, have.Contains(k) ? "met" : "missing"), StringComparer.OrdinalIgnoreCase);
+
+        var others = new List<Requirement>();
+        foreach (var r in fromModel.Where(r => !string.IsNullOrWhiteSpace(r.Name)))
+        {
+            var status = (r.Status ?? "missing").Trim().ToLowerInvariant();
+            var mentioned = SkillCatalog.Extract(r.Name!).Where(skills.ContainsKey).ToList();
+            if (mentioned.Count > 0 && YearsRegex().IsMatch(r.Name!) is false)
+            {
+                // The model's item is about skills already on the list: take its must-have flag, and its "partial"
+                // when the resume only shows something close (the skill list is exact).
+                foreach (var k in mentioned)
+                {
+                    var sk = skills[k];
+                    skills[k] = sk with
+                    {
+                        MustHave = sk.MustHave || r.MustHave,
+                        Status = sk.Status == "missing" && status != "missing" ? "partial" : sk.Status,
+                    };
+                }
+                continue;
+            }
+            if (Label(r.Name!) is { } label) others.Add(new Requirement(label, r.MustHave, status));
+        }
+
+        return skills.Values
+            .Concat(others.DistinctBy(r => r.Name, StringComparer.OrdinalIgnoreCase).Take(8))
+            .ToList();
     }
+
+    private static readonly (Regex Pattern, string Label)[] SoftSkills =
+    [
+        (new(@"communicat", RegexOptions.IgnoreCase), "Communication"),
+        (new(@"problem[- ]solv", RegexOptions.IgnoreCase), "Problem solving"),
+        (new(@"decision[- ]making", RegexOptions.IgnoreCase), "Decision making"),
+        (new(@"pressure|deadline", RegexOptions.IgnoreCase), "Working under pressure"),
+        (new(@"team ?work|collaborat", RegexOptions.IgnoreCase), "Teamwork"),
+        (new(@"independen|self[- ]motivat|self[- ]starter", RegexOptions.IgnoreCase), "Working independently"),
+        (new(@"(debugging|troubleshoot)", RegexOptions.IgnoreCase), "Debugging"),
+        (new(@"(bachelor|degree|diploma)", RegexOptions.IgnoreCase), "Degree or diploma"),
+        (new(@"intermediate[- ]level", RegexOptions.IgnoreCase), "Intermediate-level experience"),
+        (new(@"senior[- ]level", RegexOptions.IgnoreCase), "Senior-level experience"),
+    ];
+
+    /// <summary>A short label for one of the model's items, or null when it is a duty sentence with no short form.</summary>
+    public static string? Label(string name)
+    {
+        name = Regex.Replace(name.Trim().TrimEnd('.'), @"\s+", " ");
+        var years = YearsRegex().Match(name);
+        if (years.Success) return $"{years.Groups[1].Value}+ years experience";
+        foreach (var (pattern, label) in SoftSkills)
+            if (pattern.IsMatch(name)) return label;
+        return name.Split(' ').Length <= 4 && name.Length <= 32 ? name : null;
+    }
+
+    [GeneratedRegex(@"(\d+)\s*(?:\+|-\s*\d+)?\s*(?:\+\s*)?years?", RegexOptions.IgnoreCase)]
+    private static partial Regex YearsRegex();
 
     private static List<string> Clean(List<string>? items, int max) =>
         (items ?? new()).Select(s => s?.Trim() ?? "").Where(s => s.Length is > 0 and <= 200).Distinct(StringComparer.OrdinalIgnoreCase).Take(max).ToList();
