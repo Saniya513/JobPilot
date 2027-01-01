@@ -70,7 +70,7 @@ public class OllamaTests(OllamaFactory factory) : IClassFixture<OllamaFactory>
             .Content.ReadFromJsonAsync<MatchResultDto>(Json))!;
 
         Assert.Equal("ollama", match.Provider);
-        Assert.Equal(60, match.Score); // (2 + 1 + 0) of 5
+        Assert.Equal(80, match.Score); // C# and SQL are must-haves found in the resume (2 + 2), Azure is a missing plus (0 of 1)
         Assert.Equal(new[] { "C#", "SQL" }, match.MatchedSkills);
         Assert.Equal(new[] { "Azure" }, match.MissingSkills);
         JsonNode sent;
@@ -115,6 +115,54 @@ public class OllamaTests(OllamaFactory factory) : IClassFixture<OllamaFactory>
         Assert.Equal(70, match.Score); // 8 of 11 would be 73, but one missing must-have caps it at 70
         Assert.Equal("2+ years experience", match.MissingSkills[0]);
         Assert.All(match.MissingSkills, s => Assert.True(s.Length <= 41, s));
+    }
+
+    [Fact]
+    public async Task The_board_card_shows_the_latest_score_per_resume()
+    {
+        factory.Ollama.Status = HttpStatusCode.ServiceUnavailable; // keyword matcher, so the scores are predictable
+        var (http, appId, resumeId) = await Setup($"C# and SQL {Guid.NewGuid()}", "C# and SQL projects");
+        await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json); // 100%
+        await http.PutAsJsonAsync($"/api/resumes/{resumeId}", new CreateResumeRequest("Resume", "C# projects"), Json);
+        await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json); // 50%
+
+        var card = (await http.GetFromJsonAsync<List<ApplicationSummary>>("/api/applications", Json))!.Single(a => a.Id == appId);
+        Assert.Equal(50, card.BestMatchScore);
+
+        // A second resume that scores higher wins, since the card shows the best current fit.
+        var other = (await (await http.PostAsJsonAsync("/api/resumes", new CreateResumeRequest("Other", "C# and SQL"), Json))
+            .Content.ReadFromJsonAsync<ResumeDto>(Json))!;
+        await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(other.Id), Json);
+        card = (await http.GetFromJsonAsync<List<ApplicationSummary>>("/api/applications", Json))!.Single(a => a.Id == appId);
+        Assert.Equal(100, card.BestMatchScore);
+    }
+
+    [Fact]
+    public async Task Sentence_requirements_become_concrete_skills_and_short_labels()
+    {
+        factory.Ollama.Status = HttpStatusCode.OK;
+        factory.Ollama.Reply = """
+            {"requirements":[
+              {"name":"2+ years of relevant experience in Applications Development","mustHave":true,"status":"missing"},
+              {"name":"Consistently demonstrates clear and concise written and verbal communication","mustHave":true,"status":"met"},
+              {"name":"Operate with a limited level of direct supervision","mustHave":true,"status":"met"},
+              {"name":"Utilize knowledge of applications development procedures and concepts","mustHave":true,"status":"met"},
+              {"name":"Experience with Java and Spring Boot","mustHave":true,"status":"met"}],
+             "suggestions":[],"summary":"Good skills, not enough years yet."}
+            """;
+        var (http, appId, resumeId) = await Setup(
+            $"Junior Java Developer. Java, Spring Boot, SQL and Docker. 2+ years of experience. {Guid.NewGuid()}",
+            "Money Transfer project: REST API in Java with Spring Boot and PostgreSQL SQL queries.");
+
+        var match = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json))
+            .Content.ReadFromJsonAsync<MatchResultDto>(Json))!;
+
+        Assert.Equal(new[] { "Java", "Spring", "SQL", "Communication" }, match.MatchedSkills);
+        Assert.Equal(new[] { "2+ years experience", "Docker" }, match.MissingSkills);
+        Assert.DoesNotContain(match.MatchedSkills.Concat(match.MissingSkills), s => s.Contains("supervision") || s.Contains("…"));
+        // Java and Spring are must-haves (2 + 2), SQL a plus (1), Communication (2); 2+ years (0 of 2) and Docker (0 of 1)
+        // give 7 of 10 = 70, and the one missing must-have caps it at 70.
+        Assert.Equal(70, match.Score);
     }
 
     [Theory]

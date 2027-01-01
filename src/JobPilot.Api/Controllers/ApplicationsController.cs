@@ -30,7 +30,10 @@ public class ApplicationsController(JobPilotDbContext db, ICurrentUser currentUs
             {
                 a.Id, a.Company, a.Position, a.Location, a.Status, a.AppliedOn, a.UpdatedAt,
                 NextFollowUpAt = a.FollowUps.Where(f => !f.IsCompleted).OrderBy(f => f.DueAt).Select(f => (DateTime?)f.DueAt).FirstOrDefault(),
-                BestMatchScore = a.Matches.Max(m => (int?)m.Score),
+                // The best of each resume's latest score, so an old result doesn't outrank a newer one.
+                BestMatchScore = a.Matches
+                    .Where(m => !a.Matches.Any(n => n.ResumeId == m.ResumeId && n.Id > m.Id))
+                    .Max(m => (int?)m.Score),
             })
             .ToListAsync();
 
