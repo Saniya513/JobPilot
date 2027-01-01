@@ -117,11 +117,14 @@
       <h2>Resumes</h2>
       <ul id="resume-list" class="list"></ul>
       <form id="form-resume">
+        <h3 id="resume-form-title">Add a resume</h3>
         <label>Name <input name="name" required maxlength="200" placeholder="e.g. Backend resume v2"></label>
-        <label>Resume text <textarea name="content" rows="8" required placeholder="Paste your resume as plain text"></textarea></label>
+        <label>Resume text <textarea name="content" rows="12" required placeholder="Paste your resume as plain text"></textarea></label>
+        <p class="sub" id="resume-edit-note" hidden>Match scores and letters you already made keep their results. Press Score match again to use the new text.</p>
         <div class="dlg-actions">
+          <button type="button" class="ghost" id="resume-new" hidden>Add a new one instead</button>
           <button type="button" class="ghost" data-close>Close</button>
-          <button type="submit" class="primary">Save resume</button>
+          <button type="submit" class="primary" id="resume-submit">Save resume</button>
         </div>
       </form>
     </div>

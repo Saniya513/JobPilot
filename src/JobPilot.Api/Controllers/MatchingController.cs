@@ -33,6 +33,18 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
         return CreatedAtAction(nameof(GetResume), new { id = resume.Id }, ResumeDto.From(resume));
     }
 
+    /// <summary>Change a saved resume. Match scores and letters made from the old text stay as they were.</summary>
+    [HttpPut("api/resumes/{id:int}")]
+    public async Task<ActionResult<ResumeDto>> UpdateResume(int id, CreateResumeRequest req)
+    {
+        var r = await db.Resumes.FindAsync(id);
+        if (r is null) return NotFound();
+        r.Name = req.Name.Trim();
+        r.Content = req.Content;
+        await db.SaveChangesAsync();
+        return ResumeDto.From(r);
+    }
+
     [HttpDelete("api/resumes/{id:int}")]
     public async Task<IActionResult> DeleteResume(int id)
     {

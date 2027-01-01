@@ -118,6 +118,12 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .busy-note { margin: -4px 0 10px; font-size: 13px; }
 .list { list-style: none; padding: 0; margin: 0; }
 .list li { padding: 8px 0; border-bottom: 1px solid var(--rule); display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.list .grow { flex: 1; }
+.list li.current .link-btn { color: var(--accent); }
+#resume-list li { justify-content: flex-start; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; font-weight: 500; color: var(--ink, inherit); cursor: pointer; text-align: left; }
+.link-btn:hover { color: var(--accent); text-decoration: underline; }
+#resume-form-title { margin: 16px 0 8px; font-size: 15px; }
 .done { text-decoration: line-through; color: var(--muted); }
 .result { background: var(--page); border: 1px solid var(--rule); border-radius: var(--radius); padding: 12px 14px; margin-top: 8px; }
 .score { font-family: var(--num); font-size: 30px; font-weight: 500; }

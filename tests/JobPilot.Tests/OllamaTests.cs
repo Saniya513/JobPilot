@@ -148,6 +148,25 @@ public class OllamaTests(OllamaFactory factory) : IClassFixture<OllamaFactory>
     }
 
     [Fact]
+    public async Task A_saved_resume_can_be_edited_and_old_scores_stay()
+    {
+        factory.Ollama.Status = HttpStatusCode.ServiceUnavailable;
+        var (http, appId, resumeId) = await Setup($"C# and SQL {Guid.NewGuid()}", "C# developer");
+        var before = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json))
+            .Content.ReadFromJsonAsync<MatchResultDto>(Json))!;
+
+        var res = await http.PutAsJsonAsync($"/api/resumes/{resumeId}", new CreateResumeRequest("Resume v2", "C# and SQL developer"), Json);
+        res.EnsureSuccessStatusCode();
+        var updated = (await http.GetFromJsonAsync<ResumeDto>($"/api/resumes/{resumeId}", Json))!;
+        Assert.Equal("Resume v2", updated.Name);
+        Assert.Equal("C# and SQL developer", updated.Content);
+
+        var matches = (await http.GetFromJsonAsync<List<MatchResultDto>>($"/api/applications/{appId}/matches", Json))!;
+        Assert.Equal(before.Score, Assert.Single(matches).Score);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.PutAsJsonAsync("/api/resumes/999999", new CreateResumeRequest("x", "y"), Json)).StatusCode);
+    }
+
+    [Fact]
     public async Task Cover_letters_come_from_the_local_model_without_markdown()
     {
         factory.Ollama.Status = HttpStatusCode.OK;

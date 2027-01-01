@@ -3,7 +3,7 @@ const OPEN_STAGES = STAGES.slice(0, 5);
 const CLOSED_STAGES = STAGES.slice(5);
 const $ = (sel, root = document) => root.querySelector(sel);
 
-const state = { apps: [], resumes: [], search: "", openId: null, editingId: null, authMode: "signin", resetToken: null };
+const state = { apps: [], resumes: [], resumeId: null, search: "", openId: null, editingId: null, authMode: "signin", resetToken: null };
 
 // On a 401, api() swaps the refresh token for a new pair and retries once.
 const auth = {
@@ -428,16 +428,40 @@ async function saveAppForm(e) {
 
 async function openResumes() {
   await loadResumes();
+  editResume(null);
   renderResumes();
   $("#dlg-resumes").showModal();
 }
 
+// Fills the form with a saved resume so it can be read and changed, or clears it to add a new one.
+function editResume(r) {
+  state.resumeId = r ? r.id : null;
+  const form = $("#form-resume");
+  form.reset();
+  if (r) { form.name.value = r.name; form.content.value = r.content; }
+  $("#resume-form-title").textContent = r ? `Editing “${r.name}”` : "Add a resume";
+  $("#resume-submit").textContent = r ? "Save changes" : "Save resume";
+  $("#resume-new").hidden = !r;
+  $("#resume-edit-note").hidden = !r;
+}
+
 function renderResumes() {
   $("#resume-list").innerHTML = state.resumes.map((r) =>
-    `<li><span>${esc(r.name)} <small class="sub">${fmtDate(r.createdAt)}</small></span><button class="ghost danger" data-del-resume="${r.id}">Delete</button></li>`
+    `<li class="${r.id === state.resumeId ? "current" : ""}"><button class="link-btn" data-open-resume="${r.id}" title="Open to read or edit">${esc(r.name)}</button>
+      <small class="sub">${fmtDate(r.createdAt)}</small>
+      <span class="grow"></span>
+      <button class="ghost" data-open-resume="${r.id}">Open</button>
+      <button class="ghost danger" data-del-resume="${r.id}">Delete</button></li>`
   ).join("") || `<li class="empty">No resumes saved yet</li>`;
+  $("#resume-list").querySelectorAll("[data-open-resume]").forEach((b) => (b.onclick = () => {
+    editResume(state.resumes.find((r) => r.id === Number(b.dataset.openResume)));
+    renderResumes();
+    $("#form-resume [name=content]").focus();
+  }));
   $("#resume-list").querySelectorAll("[data-del-resume]").forEach((b) => (b.onclick = async () => {
+    if (!window.confirm("Delete this resume?")) return;
     await api(`/api/resumes/${b.dataset.delResume}`, { method: "DELETE" });
+    if (state.resumeId === Number(b.dataset.delResume)) editResume(null);
     await loadResumes();
     renderResumes();
   }));
@@ -600,15 +624,20 @@ function init() {
   });
   $("#d-close").onclick = closeDrawer;
   $("#form-app").onsubmit = saveAppForm;
+  $("#resume-new").onclick = () => { editResume(null); renderResumes(); };
   $("#form-resume").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      await api("/api/resumes", { method: "POST", body: { name: f.get("name"), content: f.get("content") } });
-      e.target.reset();
+      const body = { name: f.get("name"), content: f.get("content") };
+      const editing = state.resumeId;
+      const saved = editing
+        ? await api(`/api/resumes/${editing}`, { method: "PUT", body })
+        : await api("/api/resumes", { method: "POST", body });
       await loadResumes();
+      editResume(editing ? state.resumes.find((r) => r.id === saved.id) : null);
       renderResumes();
-      toast("Resume saved");
+      toast(editing ? "Resume updated" : "Resume saved");
     } catch (err) { toast(err.message); }
   };
   document.querySelectorAll("dialog [data-close]").forEach((b) => (b.onclick = () => b.closest("dialog").close()));
