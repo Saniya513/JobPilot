@@ -1,7 +1,7 @@
 const STAGES = ["Saved", "Applied", "Screening", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
 const $ = (sel, root = document) => root.querySelector(sel);
 
-const state = { apps: [], resumes: [], resumeId: null, search: "", openId: null, editingId: null, authMode: "signin", resetToken: null };
+const state = { apps: [], focusStage: null, resumes: [], resumeId: null, search: "", openId: null, editingId: null, authMode: "signin", resetToken: null };
 
 // On a 401, api() swaps the refresh token for a new pair and retries once.
 const auth = {
@@ -115,16 +115,38 @@ function renderDue(items) {
     `<li><span class="${f.isOverdue ? "overdue" : ""}">${fmtDue(f.dueAt)}${f.isOverdue ? " (overdue)" : f.isDueToday ? " (today)" : ""}</span> · ${esc(f.title)} · <a href="#" data-open="${f.applicationId}">${esc(f.company)}</a></li>`).join("")}</ul>`;
 }
 
-// Accepted, Rejected and Withdrawn share the last lane so all stages fit on one screen.
+// One column per stage. Clicking a column's header shows only that stage, with roomier cards and tabs to switch
+// stages or go back to all of them. Cards can be dragged onto a column or a tab to move them.
 function renderBoard() {
-  const lane = (stage) => {
-    const cards = state.apps.filter((a) => a.status === stage);
+  const inStage = (stage) => state.apps.filter((a) => a.status === stage);
+  const board = $("#board");
+  const focus = state.focusStage;
+  board.classList.toggle("focused", Boolean(focus));
+  if (focus) {
+    const cards = inStage(focus);
+    board.innerHTML = `
+      <nav class="stage-tabs" aria-label="Stages">
+        <button class="stage-tab all" data-focus="">← All stages</button>
+        ${STAGES.map((s) => `<button class="stage-tab${s === focus ? " current" : ""}" data-stage="${s}" data-focus="${s}" aria-pressed="${s === focus}">${s}<span class="count">${inStage(s).length}</span></button>`).join("")}
+      </nav>
+      <section class="lane" data-stage="${focus}">
+        <div class="cards">${cards.map(cardHtml).join("") || `<div class="lane-empty">No applications in ${focus}</div>`}</div>
+      </section>`;
+    return;
+  }
+  board.innerHTML = STAGES.map((stage) => {
+    const cards = inStage(stage);
     return `<section class="lane" data-stage="${stage}">
-      <div class="lane-head">${stage}<span class="count">${cards.length}</span></div>
+      <button class="lane-head" data-focus="${stage}" title="Show only ${stage}">${stage}<span class="count">${cards.length}</span></button>
       ${cards.map(cardHtml).join("") || (state.apps.length ? `<div class="lane-empty">None</div>` : "")}
     </section>`;
-  };
-  $("#board").innerHTML = STAGES.map(lane).join("");
+  }).join("");
+}
+
+function focusStage(stage) {
+  state.focusStage = stage || null;
+  renderBoard();
+  $("#board").scrollIntoView({ block: "nearest" });
 }
 
 function cardHtml(a) {
@@ -149,18 +171,18 @@ function setupDragAndDrop() {
     if (card) e.dataTransfer.setData("text/plain", card.dataset.id);
   });
   board.addEventListener("dragover", (e) => {
-    const col = e.target.closest(".lane");
+    const col = e.target.closest(".lane, .stage-tab[data-stage]");
     if (!col) return;
     e.preventDefault();
     board.querySelectorAll(".drop").forEach((c) => c !== col && c.classList.remove("drop"));
     col.classList.add("drop");
   });
   board.addEventListener("dragleave", (e) => {
-    const col = e.target.closest(".lane");
+    const col = e.target.closest(".lane, .stage-tab[data-stage]");
     if (col && !col.contains(e.relatedTarget)) col.classList.remove("drop");
   });
   board.addEventListener("drop", async (e) => {
-    const col = e.target.closest(".lane");
+    const col = e.target.closest(".lane, .stage-tab[data-stage]");
     if (!col) return;
     e.preventDefault();
     col.classList.remove("drop");
@@ -170,6 +192,8 @@ function setupDragAndDrop() {
     await moveTo(id, col.dataset.stage);
   });
   board.addEventListener("click", (e) => {
+    const toggle = e.target.closest("[data-focus]");
+    if (toggle) return focusStage(toggle.dataset.focus);
     const card = e.target.closest(".card");
     if (card) openDrawer(Number(card.dataset.id));
   });
@@ -611,7 +635,7 @@ function init() {
   $("#btn-welcome-new").onclick = () => openAppForm(null);
   $("#nav-resumes").onclick = (e) => { e.preventDefault(); openResumes(); };
   $("#menu-resumes").onclick = () => { toggleMenu(false); openResumes(); };
-  $("#nav-board").onclick = (e) => { e.preventDefault(); closeDrawer(); window.scrollTo({ top: 0, behavior: "smooth" }); };
+  $("#nav-board").onclick = (e) => { e.preventDefault(); closeDrawer(); if (state.focusStage) focusStage(null); window.scrollTo({ top: 0, behavior: "smooth" }); };
   $("#nav-followups").onclick = (e) => { e.preventDefault(); openFollowUps(); };
   $("#account-btn").onclick = () => toggleMenu($("#account-menu").hidden);
   document.addEventListener("click", (e) => { if (!e.target.closest(".account")) toggleMenu(false); });
