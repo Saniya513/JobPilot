@@ -28,6 +28,17 @@ public class ApiTests : IClassFixture<JobPilotFactory>
         return (await res.Content.ReadFromJsonAsync<ApplicationDetail>(Json))!;
     }
 
+    [Theory]
+    [InlineData("/favicon.ico")]
+    [InlineData("/jobpilot-icon.svg")]
+    [InlineData("/jobpilot-icon-32.png")]
+    public async Task Job_Pilot_serves_its_own_tab_icon(string path)
+    {
+        var res = await _factory.CreateClient().GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+        Assert.StartsWith("image/", res.Content.Headers.ContentType!.MediaType);
+    }
+
     [Fact]
     public async Task Create_then_get_returns_the_application_with_its_first_stage()
     {
