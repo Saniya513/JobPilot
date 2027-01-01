@@ -199,6 +199,7 @@ async function openDrawer(id) {
     api(`/api/applications/${id}`), api(`/api/applications/${id}/matches`), api(`/api/applications/${id}/cover-letters`),
   ]);
   if (!state.resumes.length) await loadResumes();
+  if (state.openId !== id) return; // another card was opened while this one was loading
   $("#d-title").textContent = `${a.company} · ${a.position}`;
   const resumeOptions = state.resumes.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("");
   const noResumes = !state.resumes.length;
@@ -230,8 +231,9 @@ async function openDrawer(id) {
     ${noResumes ? `<p class="sub">Save a resume first (Resumes, top right).</p>` : ""}
     <div class="row">
       <label>Resume <select id="d-resume" ${noResumes ? "disabled" : ""}>${resumeOptions}</select></label>
-      <button id="d-match" ${noResumes || noDescription ? "disabled" : ""}>Score match</button>
+      <button id="d-match" data-label="Score match" data-blocked="${noResumes || noDescription ? 1 : 0}">Score match</button>
     </div>
+    <p class="sub busy-note" id="match-note" hidden>${BUSY_NOTE}</p>
     <div id="d-match-result">${matches[0] ? matchHtml(matches[0]) : ""}</div>
     ${matches.length > 1 ? `<p class="sub">Earlier scores: ${matches.slice(1).map((m) => `${m.score}% (${fmtDate(m.createdAt)})`).join(", ")}</p>` : ""}
 
@@ -240,8 +242,9 @@ async function openDrawer(id) {
     <div class="row">
       <label>Tone <select id="d-tone"><option>professional</option><option>friendly</option><option>concise</option></select></label>
       <label>Your name <input id="d-name" maxlength="200" placeholder="Optional"></label>
-      <button id="d-letter" ${noResumes || noDescription ? "disabled" : ""}>Draft letter</button>
+      <button id="d-letter" data-label="Draft letter" data-blocked="${noResumes || noDescription ? 1 : 0}">Draft letter</button>
     </div>
+    <p class="sub busy-note" id="letter-note" hidden>${BUSY_NOTE}</p>
     <div id="d-letters">${letters.map(letterHtml).join("")}</div>
 
     <h4>Stage history</h4>
@@ -270,17 +273,22 @@ async function openDrawer(id) {
     await api(`/api/followups/${b.dataset.complete}/complete`, { method: "POST" });
     await Promise.all([refresh(), openDrawer(id)]);
   }));
-  $("#d-match").onclick = (e) => busy(e.target, async () => {
-    const m = await api(`/api/applications/${id}/match`, { method: "POST", body: { resumeId: Number($("#d-resume").value) } });
-    $("#d-match-result").innerHTML = matchHtml(m);
-    refresh();
-  });
-  $("#d-letter").onclick = (e) => busy(e.target, async () => {
+  $("#d-match").onclick = () => {
+    const body = { resumeId: Number($("#d-resume").value) };
+    startJob(id, "match", () => api(`/api/applications/${id}/match`, { method: "POST", body }), (m) => {
+      if (state.openId === id) $("#d-match-result").innerHTML = matchHtml(m);
+      else toast(`Match score ready for ${a.company}`);
+      refresh();
+    });
+  };
+  $("#d-letter").onclick = () => {
     const body = { resumeId: Number($("#d-resume").value), tone: $("#d-tone").value, applicantName: $("#d-name").value || null };
-    const c = await api(`/api/applications/${id}/cover-letter`, { method: "POST", body });
-    $("#d-letters").insertAdjacentHTML("afterbegin", letterHtml(c));
-    toast("Draft saved");
-  });
+    startJob(id, "letter", () => api(`/api/applications/${id}/cover-letter`, { method: "POST", body }), (c) => {
+      if (state.openId === id) { $("#d-letters").insertAdjacentHTML("afterbegin", letterHtml(c)); toast("Draft saved"); }
+      else toast(`Cover letter ready for ${a.company}. Open its card to see it.`);
+    });
+  };
+  showBusy(id);
   $("#d-letters").onclick = async (e) => {
     const box = e.target.closest("[data-letter]");
     const action = e.target.dataset.action;
@@ -291,22 +299,37 @@ async function openDrawer(id) {
     try {
       if (action === "save") {
         await api(`/api/cover-letters/${letterId}`, { method: "PUT", body: { text } });
+        localStorage.removeItem(editKey(letterId));
+        $(".unsaved", box)?.remove();
         toast("Letter saved");
       } else if (action === "copy") {
         await navigator.clipboard?.writeText(text);
         toast("Copied");
       } else if (action === "delete" && window.confirm("Delete this cover letter?")) {
         await api(`/api/cover-letters/${letterId}`, { method: "DELETE" });
+        localStorage.removeItem(editKey(letterId));
         box.remove();
       }
     } catch (err) { toast(err.message); }
   };
+  // Edits not yet saved are kept in this browser, so closing the panel, moving the card or refreshing doesn't lose them.
+  $("#d-letters").oninput = (e) => {
+    const box = e.target.closest("[data-letter]");
+    if (!box || !e.target.matches("textarea")) return;
+    localStorage.setItem(editKey(box.dataset.letter), e.target.value);
+    if (!$(".unsaved", box)) $("small", box).insertAdjacentHTML("beforeend", UNSAVED);
+  };
 }
 
+const editKey = (letterId) => `jobpilot.letter-edit.${letterId}`;
+const UNSAVED = ` <span class="unsaved">· unsaved edits, press Save edits to keep them</span>`;
+
 function letterHtml(c) {
+  const pending = localStorage.getItem(editKey(c.id));
+  const text = pending !== null && pending !== c.text ? pending : c.text;
   return `<div class="result" data-letter="${c.id}">
-    <small class="sub">${esc(c.tone)} · ${providerLabel(c.provider)} · ${fmtDate(c.createdAt)}${c.updatedAt !== c.createdAt ? " · edited" : ""}</small>
-    <textarea class="letter-edit" aria-label="Cover letter text">${esc(c.text)}</textarea>
+    <small class="sub">${esc(c.tone)} · ${providerLabel(c.provider)} · ${fmtDate(c.createdAt)}${c.updatedAt !== c.createdAt ? " · edited" : ""}${text !== c.text ? UNSAVED : ""}</small>
+    <textarea class="letter-edit" aria-label="Cover letter text">${esc(text)}</textarea>
     <div class="dlg-actions">
       <button class="ghost danger" data-action="delete">Delete</button>
       <button class="ghost" data-action="copy">Copy</button>
@@ -328,11 +351,36 @@ function matchHtml(m) {
   </div>`;
 }
 
+// Resume matches and cover letters keep running when the panel is closed or another card is opened.
+// Each result is saved on the server and shown on its own application, never on whichever panel happens to be open.
+const BUSY_NOTE = "Working on it. With local AI this can take a few minutes. You can close this panel: the result is saved when it's ready.";
+const jobs = new Set();
+
+function startJob(appId, kind, run, onDone) {
+  const key = `${appId}:${kind}`;
+  if (jobs.has(key)) return;
+  jobs.add(key);
+  showBusy(appId);
+  run().then(onDone, (err) => toast(err.message)).finally(() => { jobs.delete(key); showBusy(appId); });
+}
+
+function showBusy(appId) {
+  if (state.openId !== appId) return;
+  for (const kind of ["match", "letter"]) {
+    const button = $(`#d-${kind}`);
+    if (!button) continue;
+    const running = jobs.has(`${appId}:${kind}`);
+    button.disabled = running || button.dataset.blocked === "1";
+    button.textContent = running ? "Working…" : button.dataset.label;
+    $(`#${kind}-note`).hidden = !running;
+  }
+}
+
 async function busy(button, fn) {
   const label = button.textContent;
   button.disabled = true;
   button.textContent = "Working…";
-  const slow = setTimeout(() => (button.textContent = "Still working, this can take up to a minute…"), 6000);
+  const slow = setTimeout(() => (button.textContent = "Still working…"), 6000);
   try { await fn(); } catch (err) { toast(err.message); } finally { clearTimeout(slow); button.disabled = false; button.textContent = label; }
 }
 

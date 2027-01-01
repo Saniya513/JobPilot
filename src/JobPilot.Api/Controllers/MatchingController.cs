@@ -55,7 +55,9 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
         var resume = await db.Resumes.FindAsync([req.ResumeId], ct);
         if (resume is null) return ValidationProblem(detail: $"Resume {req.ResumeId} does not exist.");
 
-        var analysis = await matcher.AnalyzeAsync(resume.Content, app.JobDescription, ct);
+        // Not cancelled when the browser goes away: a local model can take minutes, and the result is saved either way,
+        // so closing the panel or refreshing the page doesn't throw the work away.
+        var analysis = await matcher.AnalyzeAsync(resume.Content, app.JobDescription, CancellationToken.None);
         var result = new MatchResult
         {
             JobApplicationId = app.Id,
@@ -69,7 +71,7 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
             CreatedAt = clock.GetUtcNow().UtcDateTime,
         };
         db.MatchResults.Add(result);
-        await db.SaveChangesAsync(ct);
+        await db.SaveChangesAsync(CancellationToken.None);
         return MatchResultDto.From(result);
     }
 
@@ -102,7 +104,9 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
         var resume = await db.Resumes.FindAsync([req.ResumeId], ct);
         if (resume is null) return ValidationProblem(detail: $"Resume {req.ResumeId} does not exist.");
 
-        var draft = await writer.DraftAsync(new CoverLetterInput(app.Company, app.Position, app.JobDescription, resume.Content, req.Tone, req.ApplicantName), ct);
+        // Like matching, finish and save the draft even if the browser stops waiting.
+        var company = JobPostingParser.CleanCompany(app.Company);
+        var draft = await writer.DraftAsync(new CoverLetterInput(company, app.Position, app.JobDescription, resume.Content, req.Tone, req.ApplicantName), CancellationToken.None);
         var now = clock.GetUtcNow().UtcDateTime;
         var letter = new CoverLetter
         {
@@ -115,7 +119,7 @@ public class MatchingController(JobPilotDbContext db, IResumeMatcher matcher, IC
             UpdatedAt = now,
         };
         db.CoverLetters.Add(letter);
-        await db.SaveChangesAsync(ct);
+        await db.SaveChangesAsync(CancellationToken.None);
         return CreatedAtAction(nameof(GetCoverLetter), new { id = letter.Id }, CoverLetterDto.From(letter));
     }
 

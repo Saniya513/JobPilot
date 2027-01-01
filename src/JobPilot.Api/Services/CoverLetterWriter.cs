@@ -128,6 +128,8 @@ public class ClaudeCoverLetterWriter(AnthropicClient client, MatchingOptions opt
         Markdown and no placeholders other than the applicant's name if it is not given.
         Ground every claim in the resume: name specific projects or experience from it that fit the posting's
         requirements, and never invent experience, employers, numbers or skills the resume does not show.
+        Describe each project only with what the resume says about it: don't add qualities such as "secure",
+        "efficient" or "scalable", or tasks it doesn't mention.
         Open with the role and company, give two short paragraphs of evidence, and close with a brief thank you.
         Reply with the letter only.
         """;

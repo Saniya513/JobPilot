@@ -65,14 +65,22 @@ public class OllamaResumeMatcher(OllamaClient ollama, AiResultCache cache, ILogg
 {
     public const string ProviderName = "ollama";
 
+    // The model only checks each requirement; the score is worked out here, so the same findings always give the same
+    // score and a missing must-have (like "2+ years of experience") always pulls it down.
     private const string SystemPrompt = """
         You help a job seeker see how well their resume fits a job posting.
-        Read the requirements in the posting, then check the resume for evidence of each one.
-        Related experience counts partly (PostgreSQL experience partly covers MySQL). A skill only listed, with no
-        project or job that shows it, counts for less. score is 0 (no fit) to 100 (meets every requirement).
-        matchedSkills and missingSkills are short skill names from the posting, at most 10 each.
-        suggestions are up to 4 concrete resume edits for this posting; never suggest claiming experience the resume
-        doesn't show. summary is two sentences to the job seeker. Answer in JSON only.
+        List the posting's requirements (at most 12). For each one give:
+        - name: a short label of 1 to 4 words, like "Java", "REST APIs", "2+ years experience" or "Communication".
+          Never copy a whole sentence from the posting.
+        - mustHave: true if the posting says it is required, false if it is a plus, preferred or nice to have.
+        - status: "met" if a job, internship or project in the resume shows it, "partial" if the resume only lists it
+          or shows something close (PostgreSQL partly covers MySQL), "missing" if the resume doesn't show it.
+        Years of experience: add up only the dated jobs and internships in the resume. If that is less than the
+        posting asks for, the status is "missing". Courses and school projects don't count as years.
+        Soft skills like communication count as "partial" unless the resume gives an example of them.
+        suggestions are up to 4 concrete edits to the resume for this posting. Never suggest presenting an internship,
+        course or project as more experience than it is, and never suggest claiming anything the resume doesn't show.
+        summary is two sentences to the job seeker, honest about any missing must-haves. Answer in JSON only.
         """;
 
     private static readonly object Schema = new
@@ -80,30 +88,49 @@ public class OllamaResumeMatcher(OllamaClient ollama, AiResultCache cache, ILogg
         type = "object",
         properties = new
         {
-            score = new { type = "integer" },
-            matchedSkills = new { type = "array", items = new { type = "string" } },
-            missingSkills = new { type = "array", items = new { type = "string" } },
+            requirements = new
+            {
+                type = "array",
+                items = new
+                {
+                    type = "object",
+                    properties = new
+                    {
+                        name = new { type = "string" },
+                        mustHave = new { type = "boolean" },
+                        status = new { type = "string", @enum = new[] { "met", "partial", "missing" } },
+                    },
+                    required = new[] { "name", "mustHave", "status" },
+                },
+            },
             suggestions = new { type = "array", items = new { type = "string" } },
             summary = new { type = "string" },
         },
-        required = new[] { "score", "matchedSkills", "missingSkills", "suggestions", "summary" },
+        required = new[] { "requirements", "suggestions", "summary" },
     };
 
     public async Task<MatchAnalysis> AnalyzeAsync(string resumeText, string jobDescription, CancellationToken ct = default)
     {
-        var key = AiResultCache.Key("match", "ollama:" + ollama.Model, resumeText, jobDescription);
+        // "v2": results from the old prompt, where the model picked the score itself, aren't reused.
+        var key = AiResultCache.Key("match", "ollama-v2:" + ollama.Model, resumeText, jobDescription);
         if (await cache.GetAsync<MatchAnalysis>(key, ct) is { } saved) return saved;
         try
         {
             var json = await ollama.ChatAsync(SystemPrompt,
                 $"<job_posting>\n{jobDescription}\n</job_posting>\n\n<resume>\n{resumeText}\n</resume>", Schema, ct);
             var parsed = JsonSerializer.Deserialize<Answer>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            var matched = Clean(parsed?.MatchedSkills, 10);
-            var missing = Clean(parsed?.MissingSkills, 10);
-            if (parsed is null || matched.Count + missing.Count == 0 || string.IsNullOrWhiteSpace(parsed.Summary))
-                throw new JsonException("The model's answer was missing skills or a summary");
+            var requirements = (parsed?.Requirements ?? new())
+                .Where(r => !string.IsNullOrWhiteSpace(r.Name))
+                .Select(r => r with { Name = ShortName(r.Name!), Status = (r.Status ?? "missing").Trim().ToLowerInvariant() })
+                .DistinctBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(12)
+                .ToList();
+            if (parsed is null || requirements.Count == 0 || string.IsNullOrWhiteSpace(parsed.Summary))
+                throw new JsonException("The model's answer was missing requirements or a summary");
 
-            var result = new MatchAnalysis(Math.Clamp(parsed.Score, 0, 100), matched, missing,
+            var matched = requirements.Where(r => r.Status != "missing").Select(r => r.Name!).Take(10).ToList();
+            var missing = requirements.Where(r => r.Status == "missing").OrderByDescending(r => r.MustHave).Select(r => r.Name!).Take(10).ToList();
+            var result = new MatchAnalysis(Score(requirements), matched, missing,
                 Clean(parsed.Suggestions, 4), parsed.Summary.Trim(), ProviderName);
             await cache.SetAsync(key, "match", result, ct);
             return result;
@@ -115,10 +142,40 @@ public class OllamaResumeMatcher(OllamaClient ollama, AiResultCache cache, ILogg
         }
     }
 
+    /// <summary>
+    /// Must-haves weigh twice as much as nice-to-haves; "partial" earns half. Each missing must-have also caps the
+    /// score (one caps it at 70, two at 55, three or more at 40), so a posting you can't meet never looks like a strong fit.
+    /// </summary>
+    public static int Score(IReadOnlyList<Requirement> requirements)
+    {
+        double earned = 0, possible = 0;
+        foreach (var r in requirements)
+        {
+            var weight = r.MustHave ? 2 : 1;
+            possible += weight;
+            earned += weight * (r.Status switch { "met" => 1.0, "partial" => 0.5, _ => 0.0 });
+        }
+        var score = possible == 0 ? 0 : (int)Math.Round(100 * earned / possible);
+        var missingMustHaves = requirements.Count(r => r.MustHave && r.Status == "missing");
+        var cap = missingMustHaves switch { 0 => 100, 1 => 70, 2 => 55, _ => 40 };
+        return Math.Min(score, cap);
+    }
+
+    /// <summary>Keeps skill labels short even when the model copies a sentence from the posting.</summary>
+    private static string ShortName(string name)
+    {
+        name = name.Trim().TrimEnd('.');
+        if (name.Length <= 40) return name;
+        var cut = name.LastIndexOf(' ', 40);
+        return name[..(cut > 20 ? cut : 40)].TrimEnd(',', ' ') + "…";
+    }
+
     private static List<string> Clean(List<string>? items, int max) =>
         (items ?? new()).Select(s => s?.Trim() ?? "").Where(s => s.Length is > 0 and <= 200).Distinct(StringComparer.OrdinalIgnoreCase).Take(max).ToList();
 
-    private record Answer(int Score, List<string>? MatchedSkills, List<string>? MissingSkills, List<string>? Suggestions, string? Summary);
+    public record Requirement(string? Name, bool MustHave, string? Status);
+
+    private record Answer(List<Requirement>? Requirements, List<string>? Suggestions, string? Summary);
 }
 
 /// <summary>Asks the local model for a letter that uses only facts from the resume; the template is the fallback.</summary>
@@ -130,6 +187,9 @@ public partial class OllamaCoverLetterWriter(OllamaClient ollama, ILogger<Ollama
         You write a cover letter for a job seeker. Use ONLY facts written in their resume: real projects, jobs,
         schools and skills from it. Never invent employers, numbers, dates, years of experience or skills.
         If the resume doesn't show something the posting asks for, leave it out.
+        Describe each project only with what the resume says about it. Don't add qualities the resume doesn't state,
+        such as "secure", "efficient", "scalable" or "robust", and don't claim tasks it doesn't mention, such as
+        fixing security issues. When unsure, say less.
         Write 200 to 300 words in plain text: no Markdown, no headings, no address block, no placeholders.
         Start with "Dear <Company> Hiring Team," then: one short paragraph naming the role and company, two short
         paragraphs that each describe one project or job from the resume and how it fits the posting, and a
