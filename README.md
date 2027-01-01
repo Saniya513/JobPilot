@@ -1,6 +1,12 @@
 # JobPilot
 
-A job application tracker with a Kanban board, built with ASP.NET Core. You add the jobs you're applying to, drag them through stages, set follow-up reminders, and check how well your resume fits a posting. If you give it a Claude API key it also scores resumes with AI and drafts cover letters; without one it uses a keyword matcher and a template.
+[![CI](https://github.com/Saniya513/JobPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/Saniya513/JobPilot/actions/workflows/ci.yml)
+
+**Live demo:** https://jobpilot-u2h9.onrender.com (create an account to try it; use made-up details). It's on a free plan, so the first load can take about a minute.
+
+A job application tracker with a Kanban board, built with ASP.NET Core. You add the jobs you're applying to, drag them through stages, set follow-up reminders, and check how well your resume fits a posting.
+
+The AI part scores a resume against a job description and drafts a cover letter. Online it uses a free model on OpenRouter, on my PC a local model through Ollama, and it also works with a Claude API key. With no AI set up, it falls back to a keyword matcher and a template letter.
 
 ![JobPilot board](docs/board.png)
 
@@ -12,13 +18,13 @@ A job application tracker with a Kanban board, built with ASP.NET Core. You add 
 
 - Accounts with JWT access tokens and rotating refresh tokens, plus password reset by email
 - Kanban board: drag a card to change its stage, and every move is kept in the history
-- Import a job from its posting URL (reads the page's JSON-LD, falls back to Claude or meta tags)
+- Import a job from its posting URL (reads the page's JSON-LD, falls back to Claude if a key is set, or meta tags)
 - Follow-up reminders, with overdue and upcoming lists
 - Resume vs job description matching: score, matched and missing skills, suggestions
 - Cover letter drafts you can edit and save
 - Stats per stage and a response rate
 
-Stack: C# 12, .NET 8, ASP.NET Core Web API, EF Core 8, SQLite (or PostgreSQL), Anthropic C# SDK, vanilla JS, xUnit, Docker, GitHub Actions.
+Stack: C# 12, .NET 8, ASP.NET Core Web API, EF Core 8, SQLite (or PostgreSQL), OpenAI-compatible API (OpenRouter / Ollama), Anthropic C# SDK, vanilla JS, xUnit, Docker, GitHub Actions.
 
 ## Running it
 
@@ -53,6 +59,7 @@ Other settings:
 | `App__PublicUrl` | Base URL for links in emails |
 | `Jwt__Key` | Token signing key, required outside development |
 | `Ollama__BaseUrl`, `Ollama__Model`, `Ollama__TimeoutSeconds` | Local AI through Ollama (default model `qwen2.5:7b`, 300 s timeout) |
+| `Ollama__ApiKey`, `Ollama__FallbackModels` | Use a hosted OpenAI-compatible API instead, such as OpenRouter, with backup models to try when one is busy |
 
 Docker Compose (copy `.env.example` to `.env` first):
 
@@ -85,6 +92,7 @@ Browser (wwwroot/app.js) ──fetch──> Controllers ──> JobPilotDbContex
                                         │
                                         └──> IResumeMatcher / ICoverLetterWriter
                                                ├─ Claude (when a key is set), behind a cache + daily limit
+                                               ├─ Ollama / OpenRouter (OpenAI-compatible)
                                                └─ keyword matcher / template (offline fallback)
 ```
 
@@ -94,7 +102,7 @@ A few things worth pointing out:
 - **Refresh token rotation.** Access tokens last 15 minutes. Refresh tokens are stored as SHA-256 hashes and work once; if a used one comes back, all of that user's sessions are revoked.
 - **Password reset.** The link is built from `App:PublicUrl`, not the request's `Host` header, and the token goes after the `#` so it never reaches server logs.
 - **Job import and SSRF.** The importer checks the resolved IP when the connection opens and refuses private, loopback and link-local addresses.
-- **AI fallback.** If a Claude call fails, the keyword matcher or the template answers instead. The `provider` field on each result says which one it was.
+- **AI fallback.** If an AI call fails, the keyword matcher or the template answers instead. The `provider` field on each result says which one it was.
 - **Daily AI limit.** One `UPDATE ... WHERE Count < limit`, so two requests at the same moment can't both get past it.
 
 The full endpoint list is in Swagger.
