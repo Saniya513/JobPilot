@@ -8,7 +8,7 @@ namespace JobPilot.Api.Services;
 /// <summary>
 /// A local model served by Ollama (https://ollama.com), free and on your own computer.
 /// Used for resume matching and cover letters when Ollama:BaseUrl is set and there's no Claude key.
-/// With an ApiKey, the same code talks to a hosted OpenAI-compatible API instead (the online demo uses Gemini's free tier).
+/// With an ApiKey, the same code talks to a hosted OpenAI-compatible API instead (the online demo uses a free OpenRouter model).
 /// </summary>
 public class OllamaOptions
 {
@@ -22,11 +22,11 @@ public class OllamaOptions
     /// <summary>Tokens of context. Resume + posting + answer need about 4,000; Ollama's default is smaller.</summary>
     public int ContextLength { get; set; } = 8192;
     /// <summary>
-    /// Set for a hosted OpenAI-compatible API, such as https://generativelanguage.googleapis.com/v1beta/openai/.
+    /// Set for a hosted OpenAI-compatible API, such as https://openrouter.ai/api/v1.
     /// Then requests go to BaseUrl + chat/completions with this key. Empty means Ollama's own /api/chat.
     /// </summary>
     public string ApiKey { get; set; } = "";
-    /// <summary>Only sent to OpenAI-compatible APIs, for models that think first (Gemini): "low" keeps it short.</summary>
+    /// <summary>Only sent to OpenAI-compatible APIs, for models that think first: "low" keeps it short.</summary>
     public string ReasoningEffort { get; set; } = "";
 
     public bool OpenAiCompatible => !string.IsNullOrWhiteSpace(ApiKey);
