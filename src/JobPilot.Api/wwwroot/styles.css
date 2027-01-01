@@ -24,6 +24,7 @@ button.primary:hover { filter: brightness(1.06); }
 button.ghost { background: transparent; }
 button.danger { color: var(--bad); }
 button:disabled { opacity: .55; cursor: progress; }
+input, select { height: 40px; }
 input, textarea, select { width: 100%; border: 1px solid var(--rule-strong); background: var(--surface); border-radius: var(--radius); padding: 7px 9px; }
 input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 label { display: block; margin: 0 0 12px; color: var(--muted); font-size: 13px; font-weight: 500; }
@@ -111,9 +112,18 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .sub { color: var(--muted); margin: 2px 0 12px; }
 .row { display: flex; gap: 8px; align-items: end; }
 .row > * { flex: 1; }
-.row > button { flex: 0 0 auto; margin-bottom: 12px; }
+.row > label { min-width: 0; }
+.row > button { flex: 0 0 auto; margin-bottom: 12px; height: 40px; white-space: nowrap; }
+.unsaved { color: var(--accent, #8e1b3e); font-weight: 500; }
+.busy-note { margin: -4px 0 10px; font-size: 13px; }
 .list { list-style: none; padding: 0; margin: 0; }
 .list li { padding: 8px 0; border-bottom: 1px solid var(--rule); display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.list .grow { flex: 1; }
+.list li.current .link-btn { color: var(--accent); }
+#resume-list li { justify-content: flex-start; }
+.link-btn { background: none; border: 0; padding: 0; font: inherit; font-weight: 500; color: var(--ink, inherit); cursor: pointer; text-align: left; }
+.link-btn:hover { color: var(--accent); text-decoration: underline; }
+#resume-form-title { margin: 16px 0 8px; font-size: 15px; }
 .done { text-decoration: line-through; color: var(--muted); }
 .result { background: var(--page); border: 1px solid var(--rule); border-radius: var(--radius); padding: 12px 14px; margin-top: 8px; }
 .score { font-family: var(--num); font-size: 30px; font-weight: 500; }

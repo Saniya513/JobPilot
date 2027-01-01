@@ -151,6 +151,11 @@ app.UseCors();
 // The Kanban board in wwwroot/ is served at "/".
 app.UseDefaultFiles();
 app.UseStaticFiles();
+// Browsers ask for /favicon.ico on their own. Answering with Job Pilot's icon stops them reusing another
+// localhost app's cached icon.
+app.MapGet("/favicon.ico", (IWebHostEnvironment env) =>
+    Results.File(env.WebRootFileProvider.GetFileInfo("jobpilot-icon-32.png").CreateReadStream(), "image/png"))
+    .ExcludeFromDescription();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();

@@ -158,6 +158,13 @@ public static partial class JobPostingParser
         "NL", "Newfoundland and Labrador", "PE", "Prince Edward Island", "YT", "Yukon", "NT", "Northwest Territories", "NU", "Nunavut",
     };
 
+    /// <summary>A company name without an internal code in front ("08763 Citi Canada" becomes "Citi Canada").</summary>
+    public static string CleanCompany(string company)
+    {
+        var cleaned = LeadingCodeRegex().Replace(company.Trim(), "");
+        return cleaned.Length > 0 ? cleaned : company.Trim();
+    }
+
     private static bool LooksLikeUrl(string s) =>
         s.Contains("://") || s.StartsWith("www.", StringComparison.OrdinalIgnoreCase) || DomainRegex().IsMatch(s);
 

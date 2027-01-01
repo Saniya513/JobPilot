@@ -63,14 +63,15 @@ public class OllamaTests(OllamaFactory factory) : IClassFixture<OllamaFactory>
     public async Task Matching_uses_the_local_model_and_sends_a_schema()
     {
         factory.Ollama.Status = HttpStatusCode.OK;
-        factory.Ollama.Reply = """{"score":72,"matchedSkills":["C#","SQL"],"missingSkills":["Azure"],"suggestions":["Add an Azure project if you have one."],"summary":"Good fit. Azure is missing."}""";
+        factory.Ollama.Reply = """{"requirements":[{"name":"C#","mustHave":true,"status":"met"},{"name":"SQL","mustHave":true,"status":"partial"},{"name":"Azure","mustHave":false,"status":"missing"}],"suggestions":["Add an Azure project if you have one."],"summary":"Good fit. Azure is missing."}""";
         var (http, appId, resumeId) = await Setup("C#, SQL and Azure, unique posting 1", "C# and SQL projects");
 
         var match = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json))
             .Content.ReadFromJsonAsync<MatchResultDto>(Json))!;
 
         Assert.Equal("ollama", match.Provider);
-        Assert.Equal(72, match.Score);
+        Assert.Equal(60, match.Score); // (2 + 1 + 0) of 5
+        Assert.Equal(new[] { "C#", "SQL" }, match.MatchedSkills);
         Assert.Equal(new[] { "Azure" }, match.MissingSkills);
         JsonNode sent;
         lock (factory.Ollama.Requests) sent = factory.Ollama.Requests.Last();
@@ -82,7 +83,7 @@ public class OllamaTests(OllamaFactory factory) : IClassFixture<OllamaFactory>
     [Theory]
     [InlineData(HttpStatusCode.NotFound, "")]
     [InlineData(HttpStatusCode.OK, "not json at all")]
-    [InlineData(HttpStatusCode.OK, """{"score":50,"matchedSkills":[],"missingSkills":[],"suggestions":[],"summary":""}""")]
+    [InlineData(HttpStatusCode.OK, """{"requirements":[],"suggestions":[],"summary":""}""")]
     public async Task Matching_falls_back_to_keywords_when_the_model_fails(HttpStatusCode status, string reply)
     {
         factory.Ollama.Status = status;
@@ -92,6 +93,77 @@ public class OllamaTests(OllamaFactory factory) : IClassFixture<OllamaFactory>
         var match = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json))
             .Content.ReadFromJsonAsync<MatchResultDto>(Json))!;
         Assert.Equal("keyword", match.Provider);
+    }
+
+    [Fact]
+    public async Task Missing_must_haves_cap_the_score_and_long_labels_are_shortened()
+    {
+        factory.Ollama.Status = HttpStatusCode.OK;
+        factory.Ollama.Reply = """
+            {"requirements":[
+              {"name":"Java","mustHave":true,"status":"met"},{"name":"SQL","mustHave":true,"status":"met"},
+              {"name":"Spring Boot","mustHave":true,"status":"met"},{"name":"REST APIs","mustHave":true,"status":"met"},
+              {"name":"2+ years experience","mustHave":true,"status":"missing"},
+              {"name":"Ability to work under pressure and manage deadlines or unexpected changes in expectations","mustHave":false,"status":"missing"}],
+             "suggestions":[],"summary":"Strong skills. You don't have 2 years of experience yet."}
+            """;
+        var (http, appId, resumeId) = await Setup($"Java developer, 2+ years {Guid.NewGuid()}", "Java intern");
+
+        var match = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json))
+            .Content.ReadFromJsonAsync<MatchResultDto>(Json))!;
+
+        Assert.Equal(70, match.Score); // 8 of 11 would be 73, but one missing must-have caps it at 70
+        Assert.Equal("2+ years experience", match.MissingSkills[0]);
+        Assert.All(match.MissingSkills, s => Assert.True(s.Length <= 41, s));
+    }
+
+    [Theory]
+    [InlineData(0, 100)]
+    [InlineData(1, 70)]
+    [InlineData(2, 55)]
+    [InlineData(3, 40)]
+    public void Each_missing_must_have_lowers_the_cap(int missingMustHaves, int expected)
+    {
+        var reqs = Enumerable.Range(0, 20).Select(i => new OllamaResumeMatcher.Requirement($"Skill {i}", true, "met"))
+            .Concat(Enumerable.Range(0, missingMustHaves).Select(i => new OllamaResumeMatcher.Requirement($"Gap {i}", true, "missing")))
+            .ToList();
+        Assert.Equal(expected, OllamaResumeMatcher.Score(reqs));
+    }
+
+    [Fact]
+    public async Task Cover_letters_strip_a_number_code_from_the_company_name()
+    {
+        factory.Ollama.Status = HttpStatusCode.ServiceUnavailable;
+        var http = await factory.CreateSignedInClient();
+        var app = (await (await http.PostAsJsonAsync("/api/applications",
+            new CreateApplicationRequest("08763 Citi Canada", "Junior Java Developer", null, null, "Java and SQL", null, null, null, null, null), Json))
+            .Content.ReadFromJsonAsync<ApplicationDetail>(Json))!;
+        var r = (await (await http.PostAsJsonAsync("/api/resumes", new CreateResumeRequest("Resume", "Built a Java REST API"), Json))
+            .Content.ReadFromJsonAsync<ResumeDto>(Json))!;
+
+        var letter = (await (await http.PostAsJsonAsync($"/api/applications/{app.Id}/cover-letter", new CoverLetterRequest(r.Id, null, "Saniya"), Json))
+            .Content.ReadFromJsonAsync<CoverLetterDto>(Json))!;
+        Assert.Contains("Citi Canada", letter.Text);
+        Assert.DoesNotContain("08763", letter.Text);
+    }
+
+    [Fact]
+    public async Task A_saved_resume_can_be_edited_and_old_scores_stay()
+    {
+        factory.Ollama.Status = HttpStatusCode.ServiceUnavailable;
+        var (http, appId, resumeId) = await Setup($"C# and SQL {Guid.NewGuid()}", "C# developer");
+        var before = (await (await http.PostAsJsonAsync($"/api/applications/{appId}/match", new MatchApplicationRequest(resumeId), Json))
+            .Content.ReadFromJsonAsync<MatchResultDto>(Json))!;
+
+        var res = await http.PutAsJsonAsync($"/api/resumes/{resumeId}", new CreateResumeRequest("Resume v2", "C# and SQL developer"), Json);
+        res.EnsureSuccessStatusCode();
+        var updated = (await http.GetFromJsonAsync<ResumeDto>($"/api/resumes/{resumeId}", Json))!;
+        Assert.Equal("Resume v2", updated.Name);
+        Assert.Equal("C# and SQL developer", updated.Content);
+
+        var matches = (await http.GetFromJsonAsync<List<MatchResultDto>>($"/api/applications/{appId}/matches", Json))!;
+        Assert.Equal(before.Score, Assert.Single(matches).Score);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.PutAsJsonAsync("/api/resumes/999999", new CreateResumeRequest("x", "y"), Json)).StatusCode);
     }
 
     [Fact]
